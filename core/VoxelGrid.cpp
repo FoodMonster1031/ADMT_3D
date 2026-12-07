@@ -122,3 +122,42 @@ GridSlice VoxelGrid::sliceZ(int k) const
             s.v[i + m_nx * j] = value(i, j, k);
     return s;
 }
+
+VoxelGrid VoxelGrid::cropped(const SurveyArea &area) const
+{
+    if (isEmpty() || !area.isValid())
+        return VoxelGrid();
+    Bounds footprint;
+    footprint.minX = m_origin.x();
+    footprint.maxX = m_origin.x() + m_spacing.x() * (m_nx - 1);
+    footprint.minY = m_origin.y();
+    footprint.maxY = m_origin.y() + m_spacing.y() * (m_ny - 1);
+    footprint.valid = true;
+    const SurveyArea a = area.clampedTo(footprint);
+    if (!a.isValid())
+        return VoxelGrid();
+    // node count along an axis: at least the source's density, at least 2 nodes
+    auto nodes = [](double size, float spacing, int sourceNodes) {
+        if (sourceNodes < 2 || spacing <= 0.0f)
+            return 1;  // a single line / level stays single
+        return qMax(2, int(std::ceil(size / spacing - 1e-6)) + 1);
+    };
+    const int nx = nodes(a.sizeX(), m_spacing.x(), m_nx);
+    const int ny = nodes(a.sizeY(), m_spacing.y(), m_ny);
+    const double y0 = ny > 1 ? a.minY : m_origin.y();
+    const QVector3D spacing(nx > 1 ? float(a.sizeX() / (nx - 1)) : m_spacing.x(),
+                            ny > 1 ? float(a.sizeY() / (ny - 1)) : m_spacing.y(), m_spacing.z());
+    VoxelGrid out(nx, ny, m_nz, QVector3D(float(a.minX), float(y0), m_origin.z()), spacing);
+    for (int k = 0; k < m_nz; ++k)
+        for (int j = 0; j < ny; ++j)
+            for (int i = 0; i < nx; ++i) {
+                const QVector3D p = out.position(i, j, k);
+                // float rounding must not push an edge node just outside the source grid
+                const double sx = qBound(footprint.minX, double(p.x()), footprint.maxX);
+                const double sy = qBound(footprint.minY, double(p.y()), footprint.maxY);
+                float v;
+                if (sample(sx, sy, position(0, 0, k).z(), &v))
+                    out.setValue(i, j, k, v);
+            }
+    return out;
+}

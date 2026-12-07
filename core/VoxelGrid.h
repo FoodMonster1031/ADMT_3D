@@ -1,6 +1,7 @@
 #ifndef ADMT_VOXELGRID_H
 #define ADMT_VOXELGRID_H
 
+#include "SurveyArea.h"
 #include <QVector>
 #include <QVector3D>
 
@@ -42,6 +43,11 @@ public:
     bool sample(double x, double y, double depth, float *out) const;
 
     bool minMax(float *mn, float *mx) const;  // ignores NaN; false if all NaN
+
+    // The part of the grid under `area` (cut to the grid's footprint), resampled so its
+    // first and last nodes lie exactly on the area's edges; no coarser than this grid.
+    // Depth nodes are unchanged. Empty if the area misses the grid.
+    VoxelGrid cropped(const SurveyArea &area) const;
 
     GridSlice sliceX(int i) const;  // width = ny, height = nz
     GridSlice sliceY(int j) const;  // width = nx, height = nz

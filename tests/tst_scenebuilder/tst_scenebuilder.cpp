@@ -1,6 +1,7 @@
 #include <QtTest>
 #include "SceneBuilder.h"
 #include "Contours.h"
+#include "SurveyArea.h"
 
 static Bounds box()
 {
@@ -51,6 +52,27 @@ static double elevationOf(const WorldTransform &xf, float renderY)
 {
     const float y0 = xf.renderYForElevation(0.0), y1 = xf.renderYForElevation(1.0);
     return double(renderY - y0) / double(y1 - y0);
+}
+
+// Footprint area (survey m^2) of all triangles in a stride-9 buffer, and whether any
+// triangle's centre lies strictly inside `hole`.
+static double footprint(const VertexBuffer &vb, const WorldTransform &xf, const SurveyArea &hole, bool *inHole)
+{
+    double area = 0;
+    *inHole = false;
+    for (int v = 0; v + 2 < vb.vertexCount(); v += 3) {
+        QVector3D p[3];
+        for (int k = 0; k < 3; ++k) {
+            const float *d = vb.data.constData() + (v + k) * vb.stride;
+            p[k] = xf.toSurvey(QVector3D(d[0], d[1], d[2]));
+        }
+        area += 0.5 * qAbs((p[1].x() - p[0].x()) * (p[2].y() - p[0].y()) - (p[2].x() - p[0].x()) * (p[1].y() - p[0].y()));
+        const QVector3D c = (p[0] + p[1] + p[2]) / 3.0f;
+        if (hole.strictlyContains(c.x(), c.y()) && hole.strictlyContains(c.x() + 1e-3, c.y()) &&
+            qMin(qMin(c.x() - hole.minX, hole.maxX - c.x()), qMin(c.y() - hole.minY, hole.maxY - c.y())) > 1e-3)
+            *inHole = true;
+    }
+    return area;
 }
 
 class TstSceneBuilder : public QObject
@@ -455,6 +477,62 @@ private slots:
         VertexBuffer vb = SceneBuilder::terrainBands(t, c, xf);
         QCOMPARE(vb.vertexCount(), 6);  // one cell, two triangles
         QCOMPARE(SceneBuilder::terrainBands(TerrainSurface(), c, xf).vertexCount(), 0);
+    }
+    // ---------------------------------------------------------------- hole over the selected area
+    void plainSurfaceHasAHoleOverTheArea()
+    {
+        const TerrainSurface t = slope();  // 100 x 50 m
+        WorldTransform xf(box(), 1.0f, t);
+        const SurveyArea hole = SurveyArea::fromCorners(23, 7, 61, 33);  // not on grid nodes
+        bool inHole = false;
+        const double full = footprint(SceneBuilder::terrainMesh(t, Qt::white, xf), xf, hole, &inHole);
+        QVERIFY(qAbs(full - 5000) < 1.0);
+        const VertexBuffer vb = SceneBuilder::terrainMesh(t, Qt::white, xf, hole);
+        const double rest = footprint(vb, xf, hole, &inHole);
+        QVERIFY(!inHole);
+        QVERIFY2(qAbs(rest - (5000 - 38 * 26)) < 1.0, qPrintable(QString::number(rest)));
+        for (int v = 0; v < vb.vertexCount(); ++v)  // still lit from above
+            QVERIFY(vb.data[v * 9 + 7] > 0.5f);
+    }
+
+    void bandsHaveTheSameHole()
+    {
+        const TerrainSurface t = slope();
+        WorldTransform xf(box(), 1.0f, t);
+        const ContourSet c = Contours::trace(t, 2.0, 5);
+        const SurveyArea hole = SurveyArea::fromCorners(23, 7, 61, 33);
+        bool inHole = false;
+        const double rest = footprint(SceneBuilder::terrainBands(t, c, xf, hole), xf, hole, &inHole);
+        QVERIFY(!inHole);
+        QVERIFY2(qAbs(rest - (5000 - 38 * 26)) < 1.0, qPrintable(QString::number(rest)));
+    }
+
+    void holeOverTheWholeSurfaceLeavesNothing()
+    {
+        const TerrainSurface t = slope();
+        WorldTransform xf(box(), 1.0f, t);
+        QCOMPARE(SceneBuilder::terrainMesh(t, Qt::white, xf, SurveyArea::fromCorners(-10, -10, 200, 200)).vertexCount(), 0);
+    }
+
+    void contourLinesStopAtTheArea()
+    {
+        const TerrainSurface t = slope();  // elevation = 400 + 0.2 x: lines run along y
+        WorldTransform xf(box(), 1.0f, t);
+        const ContourSet c = Contours::trace(t, 2.0, 5);
+        const SurveyArea hole = SurveyArea::fromCorners(23, 7, 61, 33);
+        const VertexBuffer vb = SceneBuilder::contourLines(c, Qt::white, Qt::red, xf, hole);
+        QCOMPARE(vb.vertexCount() % 2, 0);
+        double length = 0;
+        for (int v = 0; v < vb.vertexCount(); v += 2) {
+            const float *a = vb.data.constData() + v * 6, *b = a + 6;
+            const QVector3D pa = xf.toSurvey(QVector3D(a[0], a[1], a[2]));
+            const QVector3D pb = xf.toSurvey(QVector3D(b[0], b[1], b[2]));
+            const QVector3D mid = (pa + pb) / 2.0f;
+            QVERIFY(!(hole.strictlyContains(mid.x(), mid.y()) && mid.y() - hole.minY > 1e-3 && hole.maxY - mid.y() > 1e-3));
+            length += (pb - pa).length();
+        }
+        // levels 402..418 sit at x = 10, 20 .. 90; those at x 30, 40, 50, 60 lose 26 m each
+        QVERIFY2(qAbs(length - (9 * 50 - 4 * 26)) < 0.05, qPrintable(QString::number(length)));
     }
 };
 

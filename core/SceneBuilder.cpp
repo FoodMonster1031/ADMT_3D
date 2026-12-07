@@ -248,47 +248,6 @@ VertexBuffer SceneBuilder::boundingBox(const Bounds &b, const QColor &color, con
     return vb;
 }
 
-VertexBuffer SceneBuilder::terrainMesh(const TerrainSurface &t, const QColor &color, const WorldTransform &xf)
-{
-    VertexBuffer vb;
-    vb.stride = 9;
-    if (!t.isValid())
-        return vb;
-    vb.data.reserve((t.nx() - 1) * (t.ny() - 1) * 6 * 9);
-    const float sc = xf.scale(), ex = xf.depthExaggeration();
-    auto vertex = [&](int i, int j) {
-        const double x = t.nodeX(i), y = t.nodeY(j);
-        const QVector3D flat = xf.toRender(x, y, 0.0);
-        const QVector3D p(flat.x(), xf.renderYForElevation(t.height(i, j)), flat.z());
-        // "up" through the slope of the surface (inverse transpose of the render scale)
-        double gx = 0, gy = 0;
-        t.gradientAt(x, y, &gx, &gy);
-        const QVector3D n = QVector3D(float(-gx / sc), 1.0f / (sc * ex), float(-gy / sc)).normalized();
-        vb.data << p.x() << p.y() << p.z() << float(color.redF()) << float(color.greenF())
-                << float(color.blueF()) << n.x() << n.y() << n.z();
-    };
-    for (int j = 0; j + 1 < t.ny(); ++j)
-        for (int i = 0; i + 1 < t.nx(); ++i) {
-            vertex(i, j); vertex(i + 1, j); vertex(i + 1, j + 1);
-            vertex(i, j); vertex(i + 1, j + 1); vertex(i, j + 1);
-        }
-    return vb;
-}
-
-VertexBuffer SceneBuilder::contourLines(const ContourSet &c, const QColor &minor, const QColor &major,
-                                        const WorldTransform &xf)
-{
-    VertexBuffer vb;
-    vb.data.reserve(c.segments.size() * 12);
-    for (const ContourSegment &s : c.segments) {
-        const QColor &col = c.major.value(s.level) ? major : minor;
-        const float y = xf.renderYForElevation(s.elevation);
-        const QVector3D a = xf.toRender(s.x0, s.y0, 0.0), b = xf.toRender(s.x1, s.y1, 0.0);
-        push(vb, QVector3D(a.x(), y, a.z()), col);
-        push(vb, QVector3D(b.x(), y, b.z()), col);
-    }
-    return vb;
-}
 
 // ---------------------------------------------------------------- filled elevation bands
 QColor SceneBuilder::elevationBandColor(int band, int bandCount)
@@ -314,28 +273,117 @@ namespace {
 
 struct GroundPoint { double x, y, h; };
 
-// Part of a convex polygon on one side of the elevation `level` (h is linear on it).
-QVector<GroundPoint> clipAtLevel(const QVector<GroundPoint> &poly, double level, bool keepAbove)
+double coord(const GroundPoint &p, int axis) { return axis == 0 ? p.x : axis == 1 ? p.y : p.h; }
+
+// Part of a convex polygon on one side of `level` along `axis` (0 x, 1 y, 2 elevation);
+// every coordinate is linear along the edges, so cut points interpolate all three.
+QVector<GroundPoint> clipPolygon(const QVector<GroundPoint> &poly, int axis, double level, bool keepAbove)
 {
     QVector<GroundPoint> out;
     const int n = poly.size();
     for (int k = 0; k < n; ++k) {
         const GroundPoint &a = poly[k], &b = poly[(k + 1) % n];
-        const bool ina = keepAbove ? a.h >= level : a.h <= level;
-        const bool inb = keepAbove ? b.h >= level : b.h <= level;
+        const double va = coord(a, axis), vb = coord(b, axis);
+        const bool ina = keepAbove ? va >= level : va <= level;
+        const bool inb = keepAbove ? vb >= level : vb <= level;
         if (ina)
             out << a;
         if (ina != inb) {
-            const double f = (level - a.h) / (b.h - a.h);
-            out << GroundPoint{a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, level};
+            const double f = (level - va) / (vb - va);
+            GroundPoint p{a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, a.h + (b.h - a.h) * f};
+            if (axis == 0) p.x = level; else if (axis == 1) p.y = level; else p.h = level;  // exact
+            out << p;
         }
     }
     return out;
 }
 
+// The convex pieces of a convex polygon outside `hole` (the polygon itself if no hole):
+// west of it, east of it, and south / north of it in between.
+QVector<QVector<GroundPoint>> outside(const QVector<GroundPoint> &poly, const SurveyArea &hole)
+{
+    QVector<QVector<GroundPoint>> out;
+    if (!hole.isValid()) {
+        out << poly;
+        return out;
+    }
+    double x0 = poly[0].x, x1 = x0, y0 = poly[0].y, y1 = y0;
+    for (const GroundPoint &p : poly) {
+        x0 = qMin(x0, p.x); x1 = qMax(x1, p.x);
+        y0 = qMin(y0, p.y); y1 = qMax(y1, p.y);
+    }
+    if (x1 <= hole.minX || x0 >= hole.maxX || y1 <= hole.minY || y0 >= hole.maxY) {
+        out << poly;  // does not touch the hole
+        return out;
+    }
+    auto add = [&out](const QVector<GroundPoint> &piece) {
+        if (piece.size() >= 3)
+            out << piece;
+    };
+    add(clipPolygon(poly, 0, hole.minX, false));
+    add(clipPolygon(poly, 0, hole.maxX, true));
+    QVector<GroundPoint> middle = clipPolygon(clipPolygon(poly, 0, hole.minX, true), 0, hole.maxX, false);
+    if (middle.size() >= 3) {
+        add(clipPolygon(middle, 1, hole.minY, false));
+        add(clipPolygon(middle, 1, hole.maxY, true));
+    }
+    return out;
+}
+
+// Calls f(a, b, c) for the two triangles of every grid cell, as ground points.
+template <typename F>
+void forEachGroundTriangle(const TerrainSurface &t, F f)
+{
+    for (int j = 0; j + 1 < t.ny(); ++j)
+        for (int i = 0; i + 1 < t.nx(); ++i) {
+            const GroundPoint p00{t.nodeX(i), t.nodeY(j), t.height(i, j)};
+            const GroundPoint p10{t.nodeX(i + 1), t.nodeY(j), t.height(i + 1, j)};
+            const GroundPoint p11{t.nodeX(i + 1), t.nodeY(j + 1), t.height(i + 1, j + 1)};
+            const GroundPoint p01{t.nodeX(i), t.nodeY(j + 1), t.height(i, j + 1)};
+            f(p00, p10, p11);
+            f(p00, p11, p01);
+        }
+}
+
+QVector3D groundToRender(const WorldTransform &xf, const GroundPoint &p)
+{
+    const QVector3D flat = xf.toRender(p.x, p.y, 0.0);
+    return QVector3D(flat.x(), xf.renderYForElevation(p.h), flat.z());
+}
+
 } // namespace
 
-VertexBuffer SceneBuilder::terrainBands(const TerrainSurface &t, const ContourSet &c, const WorldTransform &xf)
+VertexBuffer SceneBuilder::terrainMesh(const TerrainSurface &t, const QColor &color, const WorldTransform &xf,
+                                       const SurveyArea &hole)
+{
+    VertexBuffer vb;
+    vb.stride = 9;
+    if (!t.isValid())
+        return vb;
+    vb.data.reserve((t.nx() - 1) * (t.ny() - 1) * 6 * 9);
+    const float sc = xf.scale(), ex = xf.depthExaggeration();
+    auto vertex = [&](const GroundPoint &g) {
+        const QVector3D p = groundToRender(xf, g);
+        // "up" through the slope of the surface (inverse transpose of the render scale)
+        double gx = 0, gy = 0;
+        t.gradientAt(g.x, g.y, &gx, &gy);
+        const QVector3D n = QVector3D(float(-gx / sc), 1.0f / (sc * ex), float(-gy / sc)).normalized();
+        vb.data << p.x() << p.y() << p.z() << float(color.redF()) << float(color.greenF())
+                << float(color.blueF()) << n.x() << n.y() << n.z();
+    };
+    forEachGroundTriangle(t, [&](const GroundPoint &a, const GroundPoint &b, const GroundPoint &c) {
+        for (const QVector<GroundPoint> &piece : outside(QVector<GroundPoint>{a, b, c}, hole))
+            for (int k = 1; k + 1 < piece.size(); ++k) {  // fan: every piece is convex
+                vertex(piece[0]);
+                vertex(piece[k]);
+                vertex(piece[k + 1]);
+            }
+    });
+    return vb;
+}
+
+VertexBuffer SceneBuilder::terrainBands(const TerrainSurface &t, const ContourSet &c, const WorldTransform &xf,
+                                        const SurveyArea &hole)
 {
     VertexBuffer vb;
     vb.stride = 9;
@@ -346,22 +394,13 @@ VertexBuffer SceneBuilder::terrainBands(const TerrainSurface &t, const ContourSe
     QVector<QColor> colors;
     for (int b = 0; b < bands; ++b)
         colors << elevationBandColor(b, bands);
-    auto render = [&](const GroundPoint &p) {
-        const QVector3D flat = xf.toRender(p.x, p.y, 0.0);
-        return QVector3D(flat.x(), xf.renderYForElevation(p.h), flat.z());
-    };
-    auto addTriangle = [&](const GroundPoint (&tri)[3]) {
-        // the triangle's own plane: every piece of it shares one normal, pointing up
-        const QVector3D r0 = render(tri[0]), r1 = render(tri[1]), r2 = render(tri[2]);
-        QVector3D n = QVector3D::crossProduct(r1 - r0, r2 - r0).normalized();
-        if (n.y() < 0)
-            n = -n;
-        double lo = tri[0].h, hi = tri[0].h;
-        for (const GroundPoint &p : tri) {
+    auto addPiece = [&](const QVector<GroundPoint> &piece, const QVector3D &n) {
+        double lo = piece[0].h, hi = piece[0].h;
+        for (const GroundPoint &p : piece) {
             lo = qMin(lo, p.h);
             hi = qMax(hi, p.h);
         }
-        // first band the triangle can touch: levels below its lowest corner are skipped
+        // first band the piece can touch: levels below its lowest corner are skipped
         int b = int(std::upper_bound(levels.begin(), levels.end(), lo) - levels.begin());
         if (b > 0 && levels[b - 1] == lo)
             --b;
@@ -369,32 +408,77 @@ VertexBuffer SceneBuilder::terrainBands(const TerrainSurface &t, const ContourSe
             const bool hasLo = b > 0, hasHi = b < bands - 1;
             if (hasLo && levels[b - 1] >= hi)
                 break;
-            QVector<GroundPoint> poly{tri[0], tri[1], tri[2]};
+            QVector<GroundPoint> poly = piece;
             if (hasLo)
-                poly = clipAtLevel(poly, levels[b - 1], true);
+                poly = clipPolygon(poly, 2, levels[b - 1], true);
             if (hasHi && poly.size() >= 3)
-                poly = clipAtLevel(poly, levels[b], false);
+                poly = clipPolygon(poly, 2, levels[b], false);
             if (poly.size() < 3)
                 continue;
             const QColor &col = colors[b];
             for (int k = 1; k + 1 < poly.size(); ++k)  // fan: the piece is convex
                 for (int idx : {0, k, k + 1}) {
-                    const QVector3D p = render(poly[idx]);
+                    const QVector3D p = groundToRender(xf, poly[idx]);
                     vb.data << p.x() << p.y() << p.z() << float(col.redF()) << float(col.greenF())
                             << float(col.blueF()) << n.x() << n.y() << n.z();
                 }
         }
     };
-    for (int j = 0; j + 1 < t.ny(); ++j)
-        for (int i = 0; i + 1 < t.nx(); ++i) {
-            const GroundPoint p00{t.nodeX(i), t.nodeY(j), t.height(i, j)};
-            const GroundPoint p10{t.nodeX(i + 1), t.nodeY(j), t.height(i + 1, j)};
-            const GroundPoint p11{t.nodeX(i + 1), t.nodeY(j + 1), t.height(i + 1, j + 1)};
-            const GroundPoint p01{t.nodeX(i), t.nodeY(j + 1), t.height(i, j + 1)};
-            const GroundPoint a[3] = {p00, p10, p11};
-            const GroundPoint b[3] = {p00, p11, p01};
-            addTriangle(a);
-            addTriangle(b);
+    forEachGroundTriangle(t, [&](const GroundPoint &a, const GroundPoint &b, const GroundPoint &cc) {
+        // the triangle's own plane: every piece of it shares one normal, pointing up
+        const QVector3D r0 = groundToRender(xf, a), r1 = groundToRender(xf, b), r2 = groundToRender(xf, cc);
+        QVector3D n = QVector3D::crossProduct(r1 - r0, r2 - r0).normalized();
+        if (n.y() < 0)
+            n = -n;
+        for (const QVector<GroundPoint> &piece : outside(QVector<GroundPoint>{a, b, cc}, hole))
+            addPiece(piece, n);
+    });
+    return vb;
+}
+
+VertexBuffer SceneBuilder::contourLines(const ContourSet &c, const QColor &minor, const QColor &major,
+                                        const WorldTransform &xf, const SurveyArea &hole)
+{
+    VertexBuffer vb;
+    vb.data.reserve(c.segments.size() * 12);
+    auto add = [&](double x0, double y0, double x1, double y1, double elevation, const QColor &col) {
+        if (std::hypot(x1 - x0, y1 - y0) < 1e-9)
+            return;
+        const float y = xf.renderYForElevation(elevation);
+        const QVector3D a = xf.toRender(x0, y0, 0.0), b = xf.toRender(x1, y1, 0.0);
+        push(vb, QVector3D(a.x(), y, a.z()), col);
+        push(vb, QVector3D(b.x(), y, b.z()), col);
+    };
+    for (const ContourSegment &s : c.segments) {
+        const QColor &col = c.major.value(s.level) ? major : minor;
+        if (!hole.isValid()) {
+            add(s.x0, s.y0, s.x1, s.y1, s.elevation, col);
+            continue;
         }
+        // part of the segment inside the hole: t in [t0, t1] (Liang-Barsky)
+        const double dx = s.x1 - s.x0, dy = s.y1 - s.y0;
+        double t0 = 0.0, t1 = 1.0;
+        const double p[4] = {-dx, dx, -dy, dy};
+        const double q[4] = {s.x0 - hole.minX, hole.maxX - s.x0, s.y0 - hole.minY, hole.maxY - s.y0};
+        bool crosses = true;
+        for (int k = 0; k < 4 && crosses; ++k) {
+            if (std::fabs(p[k]) < 1e-12) {
+                crosses = q[k] > 0;  // parallel: inside only if strictly within this edge
+                continue;
+            }
+            const double r = q[k] / p[k];
+            if (p[k] < 0)
+                t0 = qMax(t0, r);
+            else
+                t1 = qMin(t1, r);
+            crosses = t0 < t1;
+        }
+        if (!crosses) {
+            add(s.x0, s.y0, s.x1, s.y1, s.elevation, col);
+            continue;
+        }
+        add(s.x0, s.y0, s.x0 + dx * t0, s.y0 + dy * t0, s.elevation, col);
+        add(s.x0 + dx * t1, s.y0 + dy * t1, s.x1, s.y1, s.elevation, col);
+    }
     return vb;
 }

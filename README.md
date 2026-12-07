@@ -23,6 +23,7 @@ Qt 5.7 / OpenGL desktop application for visualising survey data from
 - **Iso-surface** using marching tetrahedra with smooth, gradient-based shading. Turn off the solid volume to see it in full.
 - **Real ground surface with contour lines**: load an `x,y,elevation` file (station GPS / RTK heights or a DEM export) and the whole model hangs from the real terrain. Depths are measured down from the ground at each spot, and elevation contour lines are drawn on a see-through ground surface. Every 5th line is stronger and labelled. The interval is automatic or set by you, and the surface opacity is adjustable (Ground surface section, File → Load ground elevation, Ctrl+E).
   - **Fill**: *Elevation bands* (default) colours the ground by height between the contour lines, like a topographic map: green low ground, tan and brown slopes, pale high ground, with an **Elevation (m)** key in the view. *Plain* draws one neutral colour.
+- **Look underground in one area**: click **Select area** (toolbar, key A), drag a box on the map, and the ground opens there. Only the 3D volume under that box is drawn, down to full depth, while the rest of the survey stays as the ground surface (bands and contour lines). You can also type exact X / Y ranges in the **Area** section, and **Show whole survey** (Shift+A) goes back. Sections, cut-away, filter, iso-surface and the hover probe all work inside the selected block.
 - Orbit camera: left-drag to orbit, right-drag to pan, wheel to zoom, double-click to reset.
 - **View presets** on the toolbar and keys 1–4: 3D, Top (plan), Front (X/depth section), Side (Y/depth section).
 - **Hover probe**: point at the volume to read the value and its x / y / depth, honouring the cut-away.
@@ -137,6 +138,7 @@ ADMT3D.exe --window-screenshot out.png survey.csv   # render view + legend, then
 ADMT3D.exe --terrain elevation.csv survey.csv       # real ground surface with contour lines
 ADMT3D.exe --contour-interval 5 --view top --terrain elevation.csv survey.csv  # 5 m contours, plan view
 ADMT3D.exe --terrain-style plain --terrain-opacity 40 --terrain elevation.csv survey.csv  # plain, more see-through
+ADMT3D.exe --area 40,110,20,75 --terrain elevation.csv survey.csv  # underground only for x 40-110, y 20-75 m
 ```
 
 ## Build, test, package (local CI/CD)
@@ -149,7 +151,7 @@ powershell -ExecutionPolicy Bypass -File ci\install_hooks.ps1           # run CI
 ```
 
 The pipeline stages are Environment → Data (generator and Python tests) → Build (qmake and mingw32-make) →
-Test (14 QtTest suites, with xUnit XML in `build/test-results`) → Package (windeployqt and a zip in `dist/`).
+Test (15 QtTest suites, with xUnit XML in `build/test-results`) → Package (windeployqt and a zip in `dist/`).
 
 ### Hosted CI (GitHub Actions)
 `.github/workflows/ci.yml` runs on every push and pull request (Ubuntu, Qt 5 from the distribution packages):

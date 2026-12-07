@@ -14,8 +14,15 @@ PickResult Picking::pickVolume(const VoxelGrid &grid, const BlockCut &cut, const
     // grid bounding box in render space (depth flips the Y axis, so sort each component)
     const QVector3D a = xf.toRender(grid.position(0, 0, 0));
     const QVector3D b = xf.toRender(grid.position(grid.nx() - 1, grid.ny() - 1, grid.nz() - 1));
-    const float lo[3] = {qMin(a.x(), b.x()), qMin(a.y(), b.y()), qMin(a.z(), b.z())};
-    const float hi[3] = {qMax(a.x(), b.x()), qMax(a.y(), b.y()), qMax(a.z(), b.z())};
+    float lo[3] = {qMin(a.x(), b.x()), qMin(a.y(), b.y()), qMin(a.z(), b.z())};
+    float hi[3] = {qMax(a.x(), b.x()), qMax(a.y(), b.y()), qMax(a.z(), b.z())};
+    if (xf.hasTerrain()) {  // the block's top and bottom follow the ground: cover its whole relief
+        const double d0 = grid.position(0, 0, 0).z(), d1 = grid.position(0, 0, grid.nz() - 1).z();
+        lo[1] = xf.renderYForElevation(xf.terrain().minElevation() - qMax(d0, d1));
+        hi[1] = xf.renderYForElevation(xf.terrain().maxElevation() - qMin(d0, d1));
+        if (lo[1] > hi[1])
+            std::swap(lo[1], hi[1]);
+    }
     const float o[3] = {origin.x(), origin.y(), origin.z()};
     const float d[3] = {dir.x(), dir.y(), dir.z()};
 

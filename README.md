@@ -21,6 +21,7 @@ Qt 5.7 / OpenGL desktop application for visualising survey data from
   - **Dim** greys out-of-range values on the volume faces.
   - The range is shaded on both colour bars, and a readout shows the share of points and of the volume. The hover probe sees through hidden values.
 - **Iso-surface** using marching tetrahedra with smooth, gradient-based shading. Turn off the solid volume to see it in full.
+- **Real ground surface with contour lines**: load an `x,y,elevation` file (station GPS / RTK heights or a DEM export) and the whole model hangs from the real terrain. Depths are measured down from the ground at each spot, and elevation contour lines are drawn on a see-through ground surface. Every 5th line is stronger and labelled. The interval is automatic or set by you, and the surface opacity is adjustable (Ground surface section, File → Load ground elevation, Ctrl+E).
 - Orbit camera: left-drag to orbit, right-drag to pan, wheel to zoom, double-click to reset.
 - **View presets** on the toolbar and keys 1–4: 3D, Top (plan), Front (X/depth section), Side (Y/depth section).
 - **Hover probe**: point at the volume to read the value and its x / y / depth, honouring the cut-away.
@@ -72,10 +73,30 @@ x,y,z,resistivity
   - `potential_mv` (shown in mV)
   - ADMT app `Point,10m,20m,…` line tables
 
+### Ground elevation (contour lines)
+One row per height sample. Separators and column order work as for survey files:
+
+```
+x,y,elevation
+0,0,417.01
+5,0,418.09
+```
+
+| Column | Also accepted | Meaning |
+|---|---|---|
+| `x` | `x_m`, `easting`, `east` | Same local metres as the survey |
+| `y` | `y_m`, `northing`, `north` | Same local metres as the survey |
+| `elevation` | `elev`, `altitude`, `alt`, `height`, `surface`, `topo`, `z` | Ground height in metres, positive up (e.g. above sea level) |
+
+- Load it with **File → Load ground elevation** (Ctrl+E), the **Load elevation…** button, `--terrain file.csv`, or just open or drop it together with the survey files. It is recognised by its header and kept when you load another survey.
+- The heights are interpolated (inverse distance) onto a grid over the survey area, so scattered GPS points and dense DEM exports both work. The x / y values must use the survey's local coordinates.
+- Without an elevation file the ground is flat, as before.
+
 ### Mock data
 `scripts/generate_mock_data.py` writes the survey in both formats:
 - `data/mock/layers/admt300_z010m.csv` … `z300m.csv`: one file per depth, like the ADMT export. **Demo (Ctrl+M)** loads these.
 - `data/mock/admt300_survey.csv`: the same values in one combined file. A test checks that the two match exactly.
+- `data/mock/admt300_elevation.csv`: RTK-style ground heights at the 186 stations (417–445 m: a gentle slope, a hill to the north-east and a stream valley), written by `scripts/generate_mock_elevation.py`. **Demo** loads it too.
 
  The survey has 6 lines × 31 stations at 5 m spacing, depths 10–300 m, and 5,580 rows. Values run from about 0.0002 to 200 Ω·m, like the field data.
 
@@ -112,6 +133,8 @@ ADMT3D.exe --log --range 0.0001,200 survey.csv  # fixed log colour range
 ADMT3D.exe --equal-count survey.csv             # colours by number of readings
 ADMT3D.exe --classes 1,10,100 survey.csv        # solid classes <1, 1-10, 10-100, >100
 ADMT3D.exe --window-screenshot out.png survey.csv   # render view + legend, then exit
+ADMT3D.exe --terrain elevation.csv survey.csv       # real ground surface with contour lines
+ADMT3D.exe --contour-interval 5 --view top --terrain elevation.csv survey.csv  # 5 m contours, plan view
 ```
 
 ## Build, test, package (local CI/CD)
@@ -124,12 +147,18 @@ powershell -ExecutionPolicy Bypass -File ci\install_hooks.ps1           # run CI
 ```
 
 The pipeline stages are Environment → Data (generator and Python tests) → Build (qmake and mingw32-make) →
-Test (12 QtTest suites, with xUnit XML in `build/test-results`) → Package (windeployqt and a zip in `dist/`).
+Test (14 QtTest suites, with xUnit XML in `build/test-results`) → Package (windeployqt and a zip in `dist/`).
+
+### Hosted CI (GitHub Actions)
+`.github/workflows/ci.yml` runs on every push and pull request (Ubuntu, Qt 5 from the distribution packages):
+it checks that the mock elevation file matches its generator, builds everything, runs all QtTest suites headless
+(xUnit XML uploaded as an artifact) and renders the demo with the ground surface to a screenshot under a virtual display.
+The code stays compatible with Qt 5.7 / MinGW 5.3 for the Windows package.
 
 ## Layout
 | Path | Contents |
 |---|---|
-| `core/` | Static library with no GL code: CSV loader, dataset, colour maps, IDW, voxel grid, threshold, iso-surface, camera, scene builder |
+| `core/` | Static library with no GL code: CSV loader, dataset, colour maps, IDW, voxel grid, threshold, iso-surface, ground surface (`TerrainSurface`), contour lines (`Contours`), camera, scene builder |
 | `app/` | Qt Widgets UI: `MainWindow`, `GLView` (QOpenGLWidget), legend, wide-format import dialog |
 | `tests/` | QtTest suites (unit, integration on mock data, GUI smoke) and CSV fixtures |
 | `scripts/` | Mock data generator, fetch script, Python tests |

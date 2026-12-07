@@ -1,3 +1,4 @@
+#include "GLView.h"
 #include "MainWindow.h"
 #include <QApplication>
 #include <QCommandLineParser>
@@ -31,6 +32,12 @@ int main(int argc, char *argv[])
     QCommandLineOption eqScale("equal-count", "Spread the colours by number of readings (histogram equalisation).");
     QCommandLineOption classes("classes", "Solid colour classes split at <breaks>, e.g. --classes 1,10,100.", "breaks");
     QCommandLineOption range("range", "Fixed colour range, e.g. --range 0.0001,200.", "min,max");
+    QCommandLineOption terrain("terrain", "Ground elevation CSV (x,y,elevation): draw the real surface with contour lines.", "file");
+    QCommandLineOption contour("contour-interval", "Height between contour lines in metres (default: automatic).", "m");
+    QCommandLineOption view("view", "Camera: 3d, top, front or side.", "name");
+    parser.addOption(view);
+    parser.addOption(terrain);
+    parser.addOption(contour);
     parser.addOption(logScale);
     parser.addOption(linScale);
     parser.addOption(eqScale);
@@ -45,6 +52,12 @@ int main(int argc, char *argv[])
     const bool batch = parser.isSet(shot) || parser.isSet(winShot);
     MainWindow w;
     w.show();
+    if (parser.isSet(terrain) && !w.loadTerrain(parser.value(terrain), !batch) && batch) {
+        qCritical("%s", qPrintable(w.lastError()));
+        return 2;
+    }
+    if (parser.isSet(contour))
+        w.setContourInterval(parser.value(contour).toDouble());
     if (!parser.positionalArguments().isEmpty() && !w.loadFiles(parser.positionalArguments(), !batch)) {
         if (batch) {
             qCritical("%s", qPrintable(w.lastError()));
@@ -75,6 +88,14 @@ int main(int argc, char *argv[])
             return 1;
         }
         w.setColorRange(mn, mx);
+    }
+    if (parser.isSet(view)) {
+        const int v = QStringList({"3d", "top", "front", "side"}).indexOf(parser.value(view).toLower());
+        if (v < 0) {
+            qCritical("--view expects 3d, top, front or side");
+            return 1;
+        }
+        w.view()->setViewPreset(OrbitCamera::ViewPreset(v));
     }
     if (parser.isSet(iso))
         w.showIsoSurface(parser.value(iso).toDouble());

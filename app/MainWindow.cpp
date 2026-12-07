@@ -88,6 +88,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     buildActions();
     buildMenus();
     buildToolBar();
+    updateTerrainInfo();
     restoreSettings();
     statusBar()->showMessage(tr("Drop a CSV file onto the window, press Ctrl+O to open one, or Ctrl+M for the demo survey."));
 }
@@ -175,6 +176,54 @@ void MainWindow::buildUi()
     connect(m_exaggeration, static_cast<void (QDoubleSpinBox::*)(double)>(&QDoubleSpinBox::valueChanged), this,
             &MainWindow::updateTransform);
     addSection(tr("Display"), "displaySection", df, true);
+
+    // Ground surface (terrain) and its elevation contours
+    auto *gf = newForm();
+    m_terrainInfo = new QLabel;
+    m_terrainInfo->setObjectName("muted");
+    m_terrainInfo->setWordWrap(true);
+    gf->addRow(m_terrainInfo);
+    m_showContours = new QCheckBox(tr("Contour lines"));
+    m_showContours->setObjectName("showContoursCheck");
+    m_showContours->setChecked(true);
+    m_showContours->setToolTip(tr("Elevation contour lines of the real ground surface; every 5th line is stronger and labelled."));
+    m_showTerrain = new QCheckBox(tr("Ground surface"));
+    m_showTerrain->setObjectName("showTerrainCheck");
+    m_showTerrain->setChecked(true);
+    m_showTerrain->setToolTip(tr("The see-through ground surface the survey depths are measured from."));
+    gf->addRow(m_showContours);
+    gf->addRow(m_showTerrain);
+    connect(m_showContours, &QCheckBox::toggled, this, &MainWindow::updateVisibility);
+    connect(m_showTerrain, &QCheckBox::toggled, this, &MainWindow::updateVisibility);
+    m_contourInterval = new QDoubleSpinBox;
+    m_contourInterval->setObjectName("contourIntervalSpin");
+    m_contourInterval->setRange(0.0, 1000.0);
+    m_contourInterval->setDecimals(1);
+    m_contourInterval->setSingleStep(1.0);
+    m_contourInterval->setSuffix(tr(" m"));
+    m_contourInterval->setSpecialValueText(tr("auto"));
+    m_contourInterval->setToolTip(tr("Height between contour lines; \"auto\" picks a round step for the relief."));
+    gf->addRow(tr("Interval"), m_contourInterval);
+    connect(m_contourInterval, static_cast<void (QDoubleSpinBox::*)(double)>(&QDoubleSpinBox::valueChanged), this,
+            &MainWindow::rebuildContours);
+    m_terrainOpacity = new QSlider(Qt::Horizontal);
+    m_terrainOpacity->setObjectName("terrainOpacitySlider");
+    m_terrainOpacity->setRange(0, 100);
+    m_terrainOpacity->setValue(35);
+    gf->addRow(tr("Opacity"), m_terrainOpacity);
+    connect(m_terrainOpacity, &QSlider::valueChanged, this, [this](int v) { m_view->setTerrainOpacity(v / 100.0f); });
+    auto *terrainButtons = new QHBoxLayout;
+    auto *loadTerrainBtn = new QPushButton(tr("Load elevation..."));
+    loadTerrainBtn->setCursor(Qt::PointingHandCursor);
+    connect(loadTerrainBtn, &QPushButton::clicked, this, &MainWindow::openTerrain);
+    auto *clearTerrainBtn = new QPushButton(tr("Remove"));
+    clearTerrainBtn->setObjectName("clearTerrainButton");
+    clearTerrainBtn->setCursor(Qt::PointingHandCursor);
+    connect(clearTerrainBtn, &QPushButton::clicked, this, &MainWindow::clearTerrain);
+    terrainButtons->addWidget(loadTerrainBtn, 1);
+    terrainButtons->addWidget(clearTerrainBtn);
+    gf->addRow(terrainButtons);
+    addSection(tr("Ground surface"), "terrainSection", gf, true);
 
     // Colour
     auto *cf = newForm();
@@ -416,6 +465,15 @@ void MainWindow::buildActions()
     m_actOpenFolder->setToolTip(tr("Open every CSV in a folder, e.g. one exported file per depth (Ctrl+Shift+O)"));
     connect(m_actOpenFolder, &QAction::triggered, this, &MainWindow::openFolder);
 
+    m_actTerrain = new QAction(tr("Load ground &elevation..."), this);
+    m_actTerrain->setObjectName("actLoadTerrain");
+    m_actTerrain->setShortcut(QKeySequence(Qt::CTRL + Qt::Key_E));
+    m_actTerrain->setToolTip(tr("Load the real ground surface (x, y, elevation CSV) to draw contour lines (Ctrl+E)"));
+    connect(m_actTerrain, &QAction::triggered, this, &MainWindow::openTerrain);
+    m_actClearTerrain = new QAction(tr("Remove ground elevation"), this);
+    m_actClearTerrain->setObjectName("actClearTerrain");
+    connect(m_actClearTerrain, &QAction::triggered, this, &MainWindow::clearTerrain);
+
     m_actMock = new QAction(style()->standardIcon(QStyle::SP_FileDialogContentsView), tr("Demo"), this);
     m_actMock->setObjectName("actMock");
     m_actMock->setShortcut(QKeySequence(Qt::CTRL + Qt::Key_M));
@@ -471,6 +529,9 @@ void MainWindow::buildMenus()
     file->addAction(m_actOpenFolder);
     m_recentMenu = file->addMenu(tr("Open &recent"));
     file->addAction(m_actMock);
+    file->addSeparator();
+    file->addAction(m_actTerrain);
+    file->addAction(m_actClearTerrain);
     file->addSeparator();
     file->addAction(m_actShot);
     file->addSeparator();
@@ -564,6 +625,8 @@ void MainWindow::applyTheme(int mode)
     if (m_actTheme)
         m_actTheme->setText(m == Theme::Dark ? tr("Light theme") : tr("Dark theme"));
     m_legend->update();
+    if (!m_data.isEmpty())
+        updateTerrainLayers();  // contour colours follow the theme
     fitFormLabels();
 }
 
@@ -703,11 +766,34 @@ void MainWindow::dropEvent(QDropEvent *e)
 }
 
 // ---------------------------------------------------------------- loading
-bool MainWindow::loadFiles(const QStringList &paths, bool interactive)
+bool MainWindow::isElevationFile(const QString &path)
+{
+    QFile f(path);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
+        return false;
+    for (int n = 0; n < 20 && !f.atEnd(); ++n) {  // first line that is not blank or a comment
+        QString line = QString::fromUtf8(f.readLine()).trimmed();
+        if (line.startsWith(QChar(0xFEFF)))
+            line.remove(0, 1);
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
+            continue;
+        return TerrainSurface::looksLikeElevationHeader(line);
+    }
+    return false;
+}
+
+bool MainWindow::loadFiles(const QStringList &allPaths, bool interactive)
 {
     m_lastError.clear();
-    if (paths.isEmpty())
+    if (allPaths.isEmpty())
         return false;
+    QStringList paths, elevationPaths;
+    for (const QString &path : allPaths)
+        (isElevationFile(path) ? elevationPaths : paths) << path;
+    if (!elevationPaths.isEmpty() && !loadTerrain(elevationPaths, interactive))
+        return false;
+    if (paths.isEmpty())
+        return true;  // only a ground surface: keep the current survey
     SurveyDataset merged;
     int wideIndex = 0;
     for (const QString &path : paths) {
@@ -778,7 +864,9 @@ bool MainWindow::loadFiles(const QStringList &paths, bool interactive)
     autoGridResolution();
     m_view->setViewPreset(OrbitCamera::Perspective3D);
     m_actView[0]->setChecked(true);
+    rebuildTerrainSurface();  // the ground surface spans the new survey
     rebuildGrid();
+    updateTerrainInfo();
 
     const Bounds lb = m_data.bounds();
     QString msg = tr("Loaded %1: %2 points, depth %3\u2013%4 m")
@@ -826,6 +914,9 @@ void MainWindow::openMockData()
     for (const QString &d : layerDirs) {
         const QStringList files = csvFilesInFolder(d);
         if (!files.isEmpty()) {
+            const QString elevation = QDir(d).filePath("../admt300_elevation.csv");
+            if (QFileInfo::exists(elevation))
+                loadTerrain(QFileInfo(elevation).absoluteFilePath(), true);
             loadFiles(files, true);
             return;
         }
@@ -840,6 +931,123 @@ void MainWindow::openMockData()
         }
     QMessageBox::information(this, tr("Demo survey"),
                              tr("The demo survey was not found next to the program (data/mock)."));
+}
+
+// ---------------------------------------------------------------- ground surface
+bool MainWindow::loadTerrain(const QStringList &paths, bool interactive)
+{
+    m_lastError.clear();
+    QVector<ElevationPoint> points;
+    for (const QString &path : paths) {
+        const TerrainLoadResult r = TerrainSurface::loadFile(path);
+        if (!r.ok) {
+            m_lastError = r.errorLine > 0
+                ? tr("%1, line %2: %3").arg(QFileInfo(path).fileName()).arg(r.errorLine).arg(r.error)
+                : tr("%1: %2").arg(QFileInfo(path).fileName(), r.error);
+            if (interactive)
+                QMessageBox::warning(this, tr("Could not load the ground elevation"), m_lastError);
+            statusBar()->showMessage(m_lastError);
+            return false;
+        }
+        points += r.points;
+    }
+    if (points.isEmpty())
+        return false;
+    m_elevationPoints = points;
+    m_terrainFile = paths.size() == 1 ? QFileInfo(paths.first()).fileName() : tr("%1 files").arg(paths.size());
+    rebuildTerrainSurface();
+    if (!m_data.isEmpty())
+        refreshAll();  // the whole model now hangs from the real surface
+    updateTerrainInfo();
+    statusBar()->showMessage(tr("Ground elevation %1: %2 points").arg(m_terrainFile).arg(points.size()), 8000);
+    return true;
+}
+
+void MainWindow::clearTerrain()
+{
+    m_elevationPoints.clear();
+    m_terrainFile.clear();
+    rebuildTerrainSurface();
+    if (!m_data.isEmpty())
+        refreshAll();
+    updateTerrainLayers();
+    updateTerrainInfo();
+}
+
+void MainWindow::openTerrain()
+{
+    QString dir;
+    if (!m_recent.isEmpty())
+        dir = QFileInfo(m_recent.first()).absolutePath();
+    const QStringList files = QFileDialog::getOpenFileNames(
+        this, tr("Open ground elevation (x, y, elevation)"), dir, tr("CSV files (*.csv *.txt);;All files (*)"));
+    if (!files.isEmpty())
+        loadTerrain(files, true);
+}
+
+void MainWindow::setContourInterval(double metres)
+{
+    m_contourInterval->setValue(qMax(0.0, metres));  // valueChanged -> rebuildContours
+    rebuildContours();
+}
+
+void MainWindow::rebuildTerrainSurface()
+{
+    m_terrain = (m_elevationPoints.isEmpty() || m_data.isEmpty())
+        ? TerrainSurface()
+        : TerrainSurface::fromPoints(m_elevationPoints, m_data.bounds());
+    m_contours = Contours::trace(m_terrain, m_contourInterval->value());
+}
+
+void MainWindow::rebuildContours()
+{
+    m_contours = Contours::trace(m_terrain, m_contourInterval->value());
+    updateTerrainLayers();
+    updateTerrainInfo();
+}
+
+void MainWindow::updateTerrainLayers()
+{
+    if (!m_terrain.isValid() || m_data.isEmpty()) {
+        m_view->setLayer(GLView::Terrain, VertexBuffer());
+        m_view->setLayer(GLView::Contours, VertexBuffer());
+        m_view->setContourLabels(QVector<ContourLabel>());
+        return;
+    }
+    const bool dark = Theme::current() == Theme::Dark;
+    const WorldTransform xf = transform();
+    const QColor ground = dark ? QColor(150, 128, 96) : QColor(176, 150, 110);
+    const QColor minor = dark ? QColor(196, 168, 120) : QColor(130, 92, 52);
+    const QColor major = dark ? QColor(255, 226, 160) : QColor(84, 50, 18);
+    m_view->setLayer(GLView::Terrain, SceneBuilder::terrainMesh(m_terrain, ground, xf));
+    m_view->setLayer(GLView::Contours, SceneBuilder::contourLines(m_contours, minor, major, xf));
+    m_view->setContourLabels(m_contours.labels);
+}
+
+void MainWindow::updateTerrainInfo()
+{
+    const bool has = !m_elevationPoints.isEmpty();
+    const QList<QWidget *> controls = {m_showContours, m_showTerrain, m_contourInterval, m_terrainOpacity};
+    for (QWidget *w : controls)
+        w->setEnabled(has);
+    if (QWidget *b = findChild<QWidget *>("clearTerrainButton"))
+        b->setEnabled(has);
+    m_actClearTerrain->setEnabled(has);
+    if (!has) {
+        m_terrainInfo->setText(tr("Flat ground: depths are drawn below a level surface. Load an x, y, elevation "
+                                  "file (GPS heights of the stations or a DEM export) to draw the real ground "
+                                  "with contour lines."));
+        return;
+    }
+    if (!m_terrain.isValid()) {
+        m_terrainInfo->setText(tr("<b>%1</b>: %2 points. Load a survey to place the ground surface.")
+                                   .arg(m_terrainFile.toHtmlEscaped()).arg(m_elevationPoints.size()));
+        return;
+    }
+    m_terrainInfo->setText(tr("<b>%1</b>: %2 points<br>Elevation %3 – %4 m, contours every %5 m")
+                               .arg(m_terrainFile.toHtmlEscaped()).arg(m_elevationPoints.size())
+                               .arg(m_terrain.minElevation(), 0, 'f', 1).arg(m_terrain.maxElevation(), 0, 'f', 1)
+                               .arg(m_contours.interval));
 }
 
 void MainWindow::exportScreenshot()
@@ -867,6 +1075,7 @@ void MainWindow::showShortcuts()
                                 "<tr><td><b>1 / 2 / 3 / 4</b></td><td>3D / Top / Front / Side view</td></tr>"
                                 "<tr><td><b>Ctrl+O</b></td><td>Open CSV (or drag &amp; drop)</td></tr>"
                                 "<tr><td><b>Ctrl+M</b></td><td>Demo survey</td></tr>"
+                                "<tr><td><b>Ctrl+E</b></td><td>Load ground elevation (contour lines)</td></tr>"
                                 "<tr><td><b>Ctrl+S</b></td><td>Save screenshot</td></tr>"
                                 "<tr><td><b>Ctrl+T</b></td><td>Dark / light theme</td></tr>"
                                 "<tr><td><b>F9</b></td><td>Show / hide the control panel</td></tr>"
@@ -1035,7 +1244,7 @@ void MainWindow::onRangeModeChanged(int mode)
 
 WorldTransform MainWindow::transform() const
 {
-    return WorldTransform(m_data.bounds(), float(m_exaggeration->value()));
+    return WorldTransform(m_data.bounds(), float(m_exaggeration->value()), m_terrain);
 }
 
 void MainWindow::updateTransform()
@@ -1045,6 +1254,7 @@ void MainWindow::updateTransform()
     m_view->setTransform(transform(), m_data.bounds());
     const QColor boxColor = Theme::current() == Theme::Dark ? QColor(200, 200, 200) : QColor(90, 96, 108);
     m_view->setLayer(GLView::Box, SceneBuilder::boundingBox(m_data.bounds(), boxColor, transform()));
+    updateTerrainLayers();
     updateColors();
     updateIso();
 }
@@ -1286,6 +1496,8 @@ void MainWindow::updateVisibility()
     m_view->setLayerVisible(GLView::Slices, m_showSlices->isChecked());
     m_view->setLayerVisible(GLView::Iso, m_showIso->isChecked());
     m_view->setLayerVisible(GLView::Box, m_showBox->isChecked());
+    m_view->setLayerVisible(GLView::Contours, m_showContours->isChecked());
+    m_view->setLayerVisible(GLView::Terrain, m_showTerrain->isChecked());
     if (sender() == m_showIso && m_showIso->isChecked())
         updateIso();
 }
@@ -1321,6 +1533,9 @@ PickResult MainWindow::probeAt(const QPointF &ndc)
         m_probeText = tr("%1  %2\nx %3 m  ·  y %4 m  ·  depth %5 m")
                           .arg(m_data.valueName(), formatValue(r.value))
                           .arg(r.survey.x(), 0, 'f', 1).arg(r.survey.y(), 0, 'f', 1).arg(r.survey.z(), 0, 'f', 1);
+        if (m_terrain.isValid())
+            m_probeText += tr("  ·  elev %1 m")
+                               .arg(m_terrain.elevationAt(r.survey.x(), r.survey.y()) - r.survey.z(), 0, 'f', 1);
         m_probeLabel->setText(QString(m_probeText).replace('\n', QStringLiteral("    ")));
     } else {
         m_probeText.clear();

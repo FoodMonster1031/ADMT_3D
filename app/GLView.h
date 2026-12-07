@@ -22,7 +22,8 @@ class GLView : public QOpenGLWidget, protected QOpenGLFunctions
 {
     Q_OBJECT
 public:
-    enum Layer { Points = 0, Voxels, Slices, Iso, Box, Solid, Band, LayerCount };
+    // Terrain: translucent ground surface; Contours: elevation contour lines on it.
+    enum Layer { Points = 0, Voxels, Slices, Iso, Box, Solid, Band, Terrain, Contours, LayerCount };
 
     explicit GLView(QWidget *parent = nullptr);
     ~GLView() override;
@@ -37,6 +38,10 @@ public:
     // Colour lookup table for buffers with scalarColor + the on-screen colour bar.
     void setColorMap(const ColorMap &cmap);
     void setLegendTitle(const QString &title);
+    // Elevation labels written next to the (major) contour lines.
+    void setContourLabels(const QVector<ContourLabel> &labels);
+    // Opacity of the ground surface (0..1).
+    void setTerrainOpacity(float alpha);
     void setDarkTheme(bool dark);
     void setHasData(bool hasData);
     void setDropHighlight(bool on);
@@ -79,12 +84,14 @@ private:
         bool visible = true;
     };
     void upload(LayerData &l);
-    void drawLayer(LayerData &l, GLenum mode, bool lit, const QMatrix4x4 &mvp, bool band = false);
+    void drawLayer(LayerData &l, GLenum mode, bool lit, const QMatrix4x4 &mvp, bool band = false,
+                   float alpha = 1.0f);
     void uploadLut();
     void drawOverlay();
     void drawAxisLabels(QPainter &p, const QMatrix4x4 &mvp);
     void drawColorBar(QPainter &p);
     void drawGizmo(QPainter &p);
+    void drawContourLabels(QPainter &p, const QMatrix4x4 &mvp);
     void drawProbe(QPainter &p);
     void drawEmptyState(QPainter &p);
 
@@ -110,6 +117,8 @@ private:
     bool m_bandOn = false;
     bool m_bandHide = true;
     float m_bandLo = 0.0f, m_bandHi = 1.0f;
+    QVector<ContourLabel> m_contourLabels;
+    float m_terrainAlpha = 0.35f;
 };
 
 #endif

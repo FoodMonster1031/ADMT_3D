@@ -1,5 +1,6 @@
 #include <QtTest>
 #include "SceneBuilder.h"
+#include "Contours.h"
 
 static Bounds box()
 {
@@ -28,6 +29,21 @@ static Bounds gridBounds(int n)
     b.maxX = b.maxY = b.maxDepth = n - 1;
     b.valid = true;
     return b;
+}
+
+// Terrain over box(): elevation = 400 + 0.2 * x (slopes up to the east), 11 x 6 nodes.
+static TerrainSurface slope()
+{
+    QVector<double> h;
+    for (int j = 0; j < 6; ++j)
+        for (int i = 0; i < 11; ++i)
+            h << 400 + 0.2 * (i * 10);
+    return TerrainSurface(11, 6, 0, 0, 10, 10, h);
+}
+
+static TerrainSurface flat(double elevation)
+{
+    return TerrainSurface(2, 2, 0, 0, 100, 50, QVector<double>(4, elevation));
 }
 
 class TstSceneBuilder : public QObject
@@ -205,6 +221,163 @@ private slots:
     {
         VertexBuffer vb = SceneBuilder::boundingBox(box(), Qt::white, WorldTransform(box()));
         QCOMPARE(vb.vertexCount(), 24);
+    }
+    // ---------------------------------------------------------------- terrain
+    void noTerrainByDefault()
+    {
+        WorldTransform xf(box());
+        QVERIFY(!xf.hasTerrain());
+        QCOMPARE(xf.surfaceElevation(10, 10), 0.0);
+    }
+
+    void depthIsMeasuredBelowTheSurface()
+    {
+        WorldTransform xf(box(), 1.0f, slope());
+        QVERIFY(xf.hasTerrain());
+        QCOMPARE(xf.surfaceElevation(50, 20), 410.0);
+        // the same depth sits higher where the ground is higher
+        QVERIFY(xf.toRender(100, 20, 50).y() > xf.toRender(0, 20, 50).y());
+        // 20 m of rise over 100 m: render height difference = 20 m * scale
+        const float dy = xf.toRender(100, 20, 50).y() - xf.toRender(0, 20, 50).y();
+        QVERIFY(qAbs(dy - 20.f * xf.scale()) < 1e-4f);
+        // depth 0 is the surface
+        QVERIFY(qAbs(xf.toRender(30, 10, 0).y() - xf.renderYForElevation(406)) < 1e-5f);
+    }
+
+    void terrainRoundTrip()
+    {
+        WorldTransform xf(box(), 2.5f, slope());
+        const QVector3D p(37, 12, 140);
+        const QVector3D back = xf.toSurvey(xf.toRender(p));
+        QVERIFY((back - p).length() < 1e-2f);
+    }
+
+    void flatTerrainKeepsTheShape()
+    {
+        WorldTransform plain(box(), 1.0f), raised(box(), 1.0f, flat(500));
+        QCOMPARE(raised.scale(), plain.scale());
+        const QVector3D a = plain.toRender(20, 10, 30) - plain.toRender(80, 40, 190);
+        const QVector3D b = raised.toRender(20, 10, 30) - raised.toRender(80, 40, 190);
+        QVERIFY((a - b).length() < 1e-5f);
+        // the model stays centred in render space
+        QVERIFY(qAbs(raised.toRender(50, 25, 110).y()) < 1e-4f);
+    }
+
+    void scaleCoversTheRelief()
+    {
+        Bounds b = box();
+        b.maxDepth = 20;  // shallow survey: 100 m wide, 10 m deep
+        WorldTransform xf(b, 1.0f, TerrainSurface(2, 2, 0, 0, 100, 50, QVector<double>{0, 300, 0, 300}));
+        // vertical extent = 300 m relief + 10 m thickness -> largest extent 310
+        QVERIFY(qAbs(xf.scale() - float(2.0 / 310.0)) < 1e-6f);
+    }
+
+    void solidBlockFollowsTerrain()
+    {
+        // 3 x 3 x 3 grid over box()
+        VoxelGrid g(3, 3, 3, QVector3D(0, 0, 10), QVector3D(50, 25, 100));
+        for (int n = 0; n < g.count(); ++n) {
+            int i, j, k;
+            g.indexToIjk(n, &i, &j, &k);
+            g.setValue(i, j, k, 1.0f);
+        }
+        ColorMap cm(ColorMap::Jet, 0, 2);
+        WorldTransform xf(box(), 1.0f, slope());
+        VertexBuffer vb = SceneBuilder::solidBlock(g, BlockCut(), cm, xf);
+        QVERIFY(vb.vertexCount() > 0);
+        for (int v = 0; v < vb.vertexCount(); ++v) {
+            const float *d = vb.data.constData() + v * 9;
+            const QVector3D s = xf.toSurvey(QVector3D(d[0], d[1], d[2]));
+            // every vertex is a grid node: depth 10, 110 or 210 below the local surface
+            const float depth = s.z();
+            QVERIFY2(qAbs(depth - 10) < 0.05f || qAbs(depth - 110) < 0.05f || qAbs(depth - 210) < 0.05f,
+                     qPrintable(QString::number(depth)));
+            QVERIFY(qAbs(QVector3D(d[6], d[7], d[8]).length() - 1.f) < 1e-4f);
+        }
+    }
+
+    void solidBlockNormalsUnchangedOnFlatTerrain()
+    {
+        VoxelGrid g(2, 2, 2, QVector3D(0, 0, 10), QVector3D(100, 50, 200));
+        for (int n = 0; n < g.count(); ++n) {
+            int i, j, k;
+            g.indexToIjk(n, &i, &j, &k);
+            g.setValue(i, j, k, 1.0f);
+        }
+        ColorMap cm(ColorMap::Jet, 0, 2);
+        const VertexBuffer a = SceneBuilder::solidBlock(g, BlockCut(), cm, WorldTransform(box()));
+        const VertexBuffer b = SceneBuilder::solidBlock(g, BlockCut(), cm, WorldTransform(box(), 1.0f, flat(300)));
+        QCOMPARE(a.vertexCount(), b.vertexCount());
+        for (int v = 0; v < a.vertexCount(); ++v)
+            for (int c = 6; c < 9; ++c)
+                QVERIFY(qAbs(a.data[v * 9 + c] - b.data[v * 9 + c]) < 1e-5f);
+    }
+
+    void meshNormalsFollowTerrain()
+    {
+        // a horizontal (constant-depth) surface in survey space; normal points up (-depth)
+        TriangleMesh m;
+        m.vertices << QVector3D(20, 10, 50) << QVector3D(30, 10, 50) << QVector3D(20, 20, 50);
+        m.normals << QVector3D(0, 0, -1) << QVector3D(0, 0, -1) << QVector3D(0, 0, -1);
+        WorldTransform xf(box(), 3.0f, slope());
+        VertexBuffer vb = SceneBuilder::mesh(m, Qt::red, xf);
+        const QVector3D n(vb.data[6], vb.data[7], vb.data[8]);
+        const QVector3D alongX = xf.toRender(30, 10, 50) - xf.toRender(20, 10, 50);
+        const QVector3D alongY = xf.toRender(20, 20, 50) - xf.toRender(20, 10, 50);
+        QVERIFY(qAbs(QVector3D::dotProduct(n, alongX.normalized())) < 1e-4f);
+        QVERIFY(qAbs(QVector3D::dotProduct(n, alongY.normalized())) < 1e-4f);
+        QVERIFY(n.y() > 0.5f);  // still points mostly up
+    }
+
+    void boundingBoxTopFollowsTerrain()
+    {
+        WorldTransform xf(box(), 1.0f, slope());
+        VertexBuffer vb = SceneBuilder::boundingBox(box(), Qt::white, xf);
+        QVERIFY(vb.vertexCount() > 24);  // edges along the surface are subdivided
+        QCOMPARE(vb.vertexCount() % 2, 0);
+        for (int v = 0; v < vb.vertexCount(); ++v) {
+            const float *d = vb.data.constData() + v * 6;
+            const float depth = xf.toSurvey(QVector3D(d[0], d[1], d[2])).z();
+            QVERIFY(qAbs(depth - 10) < 0.05f || qAbs(depth - 210) < 0.05f);
+        }
+    }
+
+    void terrainMeshIsTheSurface()
+    {
+        const TerrainSurface t = slope();
+        WorldTransform xf(box(), 1.0f, t);
+        VertexBuffer vb = SceneBuilder::terrainMesh(t, QColor(200, 180, 140), xf);
+        QCOMPARE(vb.stride, 9);
+        QVERIFY(!vb.scalarColor);
+        QCOMPARE(vb.vertexCount(), 6 * 10 * 5);
+        for (int v = 0; v < vb.vertexCount(); ++v) {
+            const float *d = vb.data.constData() + v * 9;
+            QVERIFY(qAbs(xf.toSurvey(QVector3D(d[0], d[1], d[2])).z()) < 0.05f);  // depth 0
+            QVERIFY(QVector3D(d[6], d[7], d[8]).y() > 0.5f);  // gentle slope: normals point up
+        }
+        QCOMPARE(SceneBuilder::terrainMesh(TerrainSurface(), Qt::white, xf).vertexCount(), 0);
+    }
+
+    void contourLinesOnTheSurface()
+    {
+        const TerrainSurface t = slope();
+        WorldTransform xf(box(), 1.0f, t);
+        const ContourSet c = Contours::trace(t, 2.0, 5);  // levels 402 .. 418, 410 major
+        const QColor minor(10, 20, 30), major(200, 100, 50);
+        VertexBuffer vb = SceneBuilder::contourLines(c, minor, major, xf);
+        QCOMPARE(vb.stride, 6);
+        QCOMPARE(vb.vertexCount(), 2 * c.segments.size());
+        bool sawMajor = false;
+        for (int v = 0; v < vb.vertexCount(); ++v) {
+            const float *d = vb.data.constData() + v * 6;
+            const QVector3D s = xf.toSurvey(QVector3D(d[0], d[1], d[2]));
+            QVERIFY(qAbs(s.z()) < 0.01f);  // on the surface
+            const QColor col = QColor::fromRgbF(d[3], d[4], d[5]);
+            const bool isMajor = qAbs(400 + 0.2 * s.x() - 410) < 0.05;
+            QCOMPARE(col.red(), isMajor ? major.red() : minor.red());
+            sawMajor = sawMajor || isMajor;
+        }
+        QVERIFY(sawMajor);
     }
 };
 

@@ -1,20 +1,36 @@
 #include "SceneBuilder.h"
 #include <cmath>
 
-WorldTransform::WorldTransform(const Bounds &b, float depthExaggeration)
-    : m_exag(depthExaggeration)
+WorldTransform::WorldTransform(const Bounds &b, float depthExaggeration, const TerrainSurface &terrain)
+    : m_exag(depthExaggeration), m_terrain(terrain)
 {
     if (!b.valid)
         return;
-    m_center = QVector3D((b.minX + b.maxX) * 0.5, (b.minY + b.maxY) * 0.5, (b.minDepth + b.maxDepth) * 0.5);
-    const double extent = qMax(b.sizeX(), qMax(b.sizeY(), b.sizeDepth()));
+    // vertical extent in elevation: from the deepest point under the lowest ground
+    // to the shallowest point under the highest ground
+    const double surfLo = hasTerrain() ? m_terrain.minElevation() : 0.0;
+    const double surfHi = hasTerrain() ? m_terrain.maxElevation() : 0.0;
+    const double top = surfHi - b.minDepth, bottom = surfLo - b.maxDepth;
+    m_center = QVector3D((b.minX + b.maxX) * 0.5, (b.minY + b.maxY) * 0.5, 0.0f);
+    m_centerElevation = (top + bottom) * 0.5;
+    const double extent = qMax(b.sizeX(), qMax(b.sizeY(), top - bottom));
     m_scale = extent > 0 ? float(2.0 / extent) : 1.0f;
+}
+
+double WorldTransform::surfaceElevation(double x, double y) const
+{
+    return hasTerrain() ? m_terrain.elevationAt(x, y) : 0.0;
+}
+
+float WorldTransform::renderYForElevation(double elevation) const
+{
+    return float((elevation - m_centerElevation) * m_scale * m_exag);
 }
 
 QVector3D WorldTransform::toRender(double x, double y, double depth) const
 {
     return QVector3D(float(x - m_center.x()) * m_scale,
-                     -float(depth - m_center.z()) * m_scale * m_exag,
+                     renderYForElevation(surfaceElevation(x, y) - depth),
                      float(y - m_center.y()) * m_scale);
 }
 
@@ -22,7 +38,23 @@ QVector3D WorldTransform::toSurvey(const QVector3D &r) const
 {
     const float s = m_scale != 0.0f ? m_scale : 1.0f;
     const float e = m_exag != 0.0f ? m_exag : 1.0f;
-    return QVector3D(r.x() / s + m_center.x(), r.z() / s + m_center.y(), -r.y() / (s * e) + m_center.z());
+    const double x = r.x() / s + m_center.x(), y = r.z() / s + m_center.y();
+    const double elevation = double(r.y()) / (s * e) + m_centerElevation;
+    return QVector3D(float(x), float(y), float(surfaceElevation(x, y) - elevation));
+}
+
+QVector3D WorldTransform::normalToRender(const QVector3D &n, double x, double y) const
+{
+    // render = (s (x - cx), s e (surf(x, y) - depth - c), s (y - cy)); normals map with the
+    // inverse transpose of its Jacobian.
+    double gx = 0, gy = 0;
+    if (hasTerrain())
+        m_terrain.gradientAt(x, y, &gx, &gy);
+    const float s = m_scale != 0.0f ? m_scale : 1.0f;
+    const float e = m_exag != 0.0f ? m_exag : 1.0f;
+    QVector3D r(float((n.x() + n.z() * gx) / s), -n.z() / (s * e), float((n.y() + n.z() * gy) / s));
+    r.normalize();
+    return r;
 }
 
 namespace {
@@ -148,7 +180,14 @@ VertexBuffer SceneBuilder::solidBlock(const VoxelGrid &grid, const BlockCut &cut
                         }
                         if (!ok)
                             continue;
-                        const QVector3D nrm = axisNormal[axis] * (side ? 1.f : -1.f);
+                        QVector3D nrm = axisNormal[axis] * (side ? 1.f : -1.f);
+                        if (xf.hasTerrain()) {  // faces tilt with the ground: use the true face normal
+                            QVector3D g = QVector3D::crossProduct(pos[2] - pos[0], pos[3] - pos[1]).normalized();
+                            if (QVector3D::dotProduct(g, nrm) < 0)
+                                g = -g;
+                            if (!g.isNull())
+                                nrm = g;
+                        }
                         for (int c : {0, 1, 2, 0, 2, 3})
                             vb.data << pos[c].x() << pos[c].y() << pos[c].z() << t[c] << t[c] << t[c]
                                     << nrm.x() << nrm.y() << nrm.z();
@@ -177,14 +216,10 @@ VertexBuffer SceneBuilder::mesh(const TriangleMesh &m, const QColor &color, cons
     VertexBuffer vb;
     vb.stride = 9;
     vb.data.reserve(m.vertices.size() * 9);
-    // Normals transform with the inverse-transpose of the (diagonal) scale.
-    const float sx = xf.scale(), sy = -xf.scale() * xf.depthExaggeration(), sz = xf.scale();
     for (int i = 0; i < m.vertices.size(); ++i) {
-        const QVector3D p = xf.toRender(m.vertices[i]);
-        const QVector3D n0 = m.normals.value(i);
-        // source normal axes: (x, y, depth) -> render (x, depth, y)
-        QVector3D n(n0.x() / sx, n0.z() / sy, n0.y() / sz);
-        n.normalize();
+        const QVector3D &v = m.vertices[i];
+        const QVector3D p = xf.toRender(v);
+        const QVector3D n = xf.normalToRender(m.normals.value(i), v.x(), v.y());
         vb.data << p.x() << p.y() << p.z() << float(color.redF()) << float(color.greenF()) << float(color.blueF())
                 << n.x() << n.y() << n.z();
     }
@@ -197,13 +232,59 @@ VertexBuffer SceneBuilder::boundingBox(const Bounds &b, const QColor &color, con
     if (!b.valid)
         return vb;
     const double xs[2] = {b.minX, b.maxX}, ys[2] = {b.minY, b.maxY}, ds[2] = {b.minDepth, b.maxDepth};
-    auto corner = [&](int c) { return xf.toRender(xs[c & 1], ys[(c >> 1) & 1], ds[(c >> 2) & 1]); };
-    // 12 edges: pairs differing in exactly one bit
+    auto corner = [&](int c) { return QVector3D(xs[c & 1], ys[(c >> 1) & 1], ds[(c >> 2) & 1]); };
+    // 12 edges: pairs differing in exactly one bit; horizontal edges follow the terrain
     for (int a = 0; a < 8; ++a)
         for (int bit = 1; bit < 8; bit <<= 1)
             if (!(a & bit)) {
-                push(vb, corner(a), color);
-                push(vb, corner(a | bit), color);
+                const QVector3D p0 = corner(a), p1 = corner(a | bit);
+                const int pieces = (xf.hasTerrain() && bit != 4) ? 48 : 1;
+                for (int n = 0; n < pieces; ++n) {
+                    push(vb, xf.toRender(p0 + (p1 - p0) * (float(n) / pieces)), color);
+                    push(vb, xf.toRender(p0 + (p1 - p0) * (float(n + 1) / pieces)), color);
+                }
             }
+    return vb;
+}
+
+VertexBuffer SceneBuilder::terrainMesh(const TerrainSurface &t, const QColor &color, const WorldTransform &xf)
+{
+    VertexBuffer vb;
+    vb.stride = 9;
+    if (!t.isValid())
+        return vb;
+    vb.data.reserve((t.nx() - 1) * (t.ny() - 1) * 6 * 9);
+    const float sc = xf.scale(), ex = xf.depthExaggeration();
+    auto vertex = [&](int i, int j) {
+        const double x = t.nodeX(i), y = t.nodeY(j);
+        const QVector3D flat = xf.toRender(x, y, 0.0);
+        const QVector3D p(flat.x(), xf.renderYForElevation(t.height(i, j)), flat.z());
+        // "up" through the slope of the surface (inverse transpose of the render scale)
+        double gx = 0, gy = 0;
+        t.gradientAt(x, y, &gx, &gy);
+        const QVector3D n = QVector3D(float(-gx / sc), 1.0f / (sc * ex), float(-gy / sc)).normalized();
+        vb.data << p.x() << p.y() << p.z() << float(color.redF()) << float(color.greenF())
+                << float(color.blueF()) << n.x() << n.y() << n.z();
+    };
+    for (int j = 0; j + 1 < t.ny(); ++j)
+        for (int i = 0; i + 1 < t.nx(); ++i) {
+            vertex(i, j); vertex(i + 1, j); vertex(i + 1, j + 1);
+            vertex(i, j); vertex(i + 1, j + 1); vertex(i, j + 1);
+        }
+    return vb;
+}
+
+VertexBuffer SceneBuilder::contourLines(const ContourSet &c, const QColor &minor, const QColor &major,
+                                        const WorldTransform &xf)
+{
+    VertexBuffer vb;
+    vb.data.reserve(c.segments.size() * 12);
+    for (const ContourSegment &s : c.segments) {
+        const QColor &col = c.major.value(s.level) ? major : minor;
+        const float y = xf.renderYForElevation(s.elevation);
+        const QVector3D a = xf.toRender(s.x0, s.y0, 0.0), b = xf.toRender(s.x1, s.y1, 0.0);
+        push(vb, QVector3D(a.x(), y, a.z()), col);
+        push(vb, QVector3D(b.x(), y, b.z()), col);
+    }
     return vb;
 }

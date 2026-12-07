@@ -39,6 +39,28 @@ private slots:
         QVERIFY(r.value < 1.5f);
     }
 
+    void rayFromAboveFollowsTerrain()
+    {
+        // ground rises 0.5 m per m to the east; the grid starts at depth 0
+        QVector<double> h;
+        for (int j = 0; j < 2; ++j)
+            for (int i = 0; i < 2; ++i)
+                h << 300 + 50.0 * i;
+        const WorldTransform xf(bounds100(), 1.0f, TerrainSurface(2, 2, 0, 0, 100, 100, h));
+        for (double x : {10.0, 50.0, 90.0}) {
+            const QVector3D top = xf.toRender(x, 40, 0);
+            const PickResult r = Picking::pickVolume(depthGrid(), BlockCut(), xf, top + QVector3D(0, 5, 0),
+                                                     QVector3D(0, -1, 0));
+            QVERIFY(r.hit);
+            QVERIFY(qAbs(r.survey.x() - float(x)) < 0.5f);
+            QVERIFY2(r.survey.z() < 1.5f, qPrintable(QString::number(r.survey.z())));
+        }
+        // a ray just above the high east side, aimed level, must not hit the lower west part early
+        const PickResult deep = Picking::pickVolume(depthGrid(), BlockCut(), xf, xf.toRender(90, 40, 60),
+                                                    QVector3D(0, -1, 0));
+        QVERIFY(deep.hit && qAbs(deep.survey.z() - 60.f) < 1.5f);
+    }
+
     void rayThroughCutAwayHitsNotchFloor()
     {
         const WorldTransform xf(bounds100());

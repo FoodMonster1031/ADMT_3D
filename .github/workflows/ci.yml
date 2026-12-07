@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    name: Build, test, render (Linux, Qt 5)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 5 and a virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            qtbase5-dev qt5-qmake libqt5opengl5-dev libgl1-mesa-dri xvfb
+
+      - name: Mock elevation data is up to date
+        run: |
+          python3 scripts/generate_mock_elevation.py
+          git diff --exit-code -- data/mock/admt300_elevation.csv
+
+      - name: Build
+        run: |
+          mkdir build && cd build
+          qmake ../ADMT_3D.pro
+          make -j"$(nproc)"
+
+      - name: Test (QtTest suites)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          mkdir -p build/test-results
+          status=0
+          for t in build/tests/bin/tst_*; do
+            name=$(basename "$t")
+            echo "::group::$name"
+            "$t" -o "build/test-results/$name.xml,xunitxml" -o -,txt || status=1
+            echo "::endgroup::"
+          done
+          exit $status
+
+      - name: Render smoke test (demo survey + ground surface)
+        run: |
+          xvfb-run -a -s "-screen 0 1600x1000x24" build/bin/ADMT3D --view top \
+            --terrain data/mock/admt300_elevation.csv \
+            --window-screenshot build/demo_terrain_top.png data/mock/layers/*.csv
+          test -s build/demo_terrain_top.png
+
+      - name: Upload test results and screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-results
+          path: |
+            build/test-results/
+            build/demo_terrain_top.png

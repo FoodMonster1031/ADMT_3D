@@ -27,6 +27,7 @@
 #include "Theme.h"
 
 static const QString kMock = QStringLiteral(ADMT_SOURCE_DIR "/data/mock/admt300_survey.csv");
+static const QString kElevation = QStringLiteral(ADMT_SOURCE_DIR "/data/mock/admt300_elevation.csv");
 
 static int countInBand(const MainWindow &w, double lo, double hi)
 {
@@ -541,6 +542,146 @@ private slots:
         QApplication::sendEvent(&w, &drop);
         QCOMPARE(w.dataset().size(), 6 * 31 * 30);
         QCOMPARE(w.dataset().bounds().maxDepth, 300.0);
+    }
+
+    // ---------------------------------------------------------------- terrain / contours
+    void noTerrainByDefault()
+    {
+        MainWindow w;
+        QVERIFY(w.loadFiles(QStringList() << kMock, false));
+        QVERIFY(!w.terrain().isValid());
+        QCOMPARE(w.view()->layerVertexCount(GLView::Terrain), 0);
+        QCOMPARE(w.view()->layerVertexCount(GLView::Contours), 0);
+    }
+
+    void loadsTerrainOverSurvey()
+    {
+        MainWindow w;
+        QVERIFY(w.loadFiles(QStringList() << kMock, false));
+        QVERIFY2(w.loadTerrain(kElevation, false), qPrintable(w.lastError()));
+        QVERIFY(w.terrain().isValid());
+        QVERIFY(w.terrain().minElevation() > 410 && w.terrain().maxElevation() < 450);
+        QVERIFY(!w.contours().segments.isEmpty());
+        QVERIFY(w.view()->layerVertexCount(GLView::Terrain) > 0);
+        QCOMPARE(w.view()->layerVertexCount(GLView::Contours), 2 * w.contours().segments.size());
+        QVERIFY(w.view()->isLayerVisible(GLView::Terrain));
+        QVERIFY(w.view()->isLayerVisible(GLView::Contours));
+        QVERIFY(w.solidVertexCount() > 0);
+    }
+
+    void terrainBeforeSurveyIsKept()
+    {
+        MainWindow w;
+        QVERIFY(w.loadTerrain(kElevation, false));
+        QVERIFY(w.dataset().isEmpty());
+        QVERIFY(w.loadFiles(QStringList() << kMock, false));
+        QVERIFY(w.terrain().isValid());
+        QVERIFY(!w.contours().segments.isEmpty());
+        bool described = false;
+        for (QLabel *l : w.findChildren<QLabel *>())
+            described = described || l->text().contains("contours every");
+        QVERIFY(described);
+    }
+
+    void openingAnElevationFileRoutesItToTerrain()
+    {
+        MainWindow w;
+        QVERIFY2(w.loadFiles(QStringList() << kMock << kElevation, false), qPrintable(w.lastError()));
+        QCOMPARE(w.dataset().size(), 5580);  // elevation rows are not survey points
+        QVERIFY(w.terrain().isValid());
+        // an elevation file on its own keeps the current survey
+        MainWindow w2;
+        QVERIFY(w2.loadFiles(QStringList() << kMock, false));
+        QVERIFY(w2.loadFiles(QStringList() << kElevation, false));
+        QCOMPARE(w2.dataset().size(), 5580);
+        QVERIFY(w2.terrain().isValid());
+    }
+
+    void badTerrainFileReportsError()
+    {
+        MainWindow w;
+        QVERIFY(w.loadFiles(QStringList() << kMock, false));
+        QVERIFY(!w.loadTerrain(QStringLiteral(ADMT_TEST_DATA "/valid_long.csv"), false));
+        QVERIFY(w.lastError().contains("elevation", Qt::CaseInsensitive));
+        QVERIFY(!w.terrain().isValid());
+    }
+
+    void volumeHangsFromTheSurface()
+    {
+        MainWindow w;
+        QVERIFY(w.loadFiles(QStringList() << kMock, false));
+        QVERIFY(w.loadTerrain(kElevation, false));
+        w.view()->setViewPreset(OrbitCamera::Top);
+        const PickResult r = w.probeAt(QPointF(0.0, 0.0));
+        QVERIFY(r.hit);
+        QVERIFY2(qAbs(r.survey.z() - 10.f) < 3.f, qPrintable(QString::number(r.survey.z())));  // top of the model
+        QVERIFY(w.probeText().contains("elev", Qt::CaseInsensitive));
+    }
+
+    void contourIntervalIsAdjustable()
+    {
+        MainWindow w;
+        QVERIFY(w.loadFiles(QStringList() << kMock << kElevation, false));
+        const double autoInterval = w.contours().interval;
+        QVERIFY(autoInterval > 0);
+        w.setContourInterval(5.0);
+        QCOMPARE(w.contours().interval, 5.0);
+        for (double level : w.contours().levels)
+            QVERIFY(std::fmod(level, 5.0) == 0.0);
+        w.setContourInterval(0.0);  // automatic
+        QCOMPARE(w.contours().interval, autoInterval);
+    }
+
+    void terrainTogglesAndClear()
+    {
+        MainWindow w;
+        QVERIFY(w.loadFiles(QStringList() << kMock << kElevation, false));
+        auto *contours = w.findChild<QCheckBox *>("showContoursCheck");
+        auto *surface = w.findChild<QCheckBox *>("showTerrainCheck");
+        QVERIFY(contours && surface);
+        QVERIFY(contours->isEnabled() && contours->isChecked() && surface->isChecked());
+        contours->setChecked(false);
+        QVERIFY(!w.view()->isLayerVisible(GLView::Contours));
+        surface->setChecked(false);
+        QVERIFY(!w.view()->isLayerVisible(GLView::Terrain));
+        w.clearTerrain();
+        QVERIFY(!w.terrain().isValid());
+        QCOMPARE(w.view()->layerVertexCount(GLView::Contours), 0);
+        QCOMPARE(w.view()->layerVertexCount(GLView::Terrain), 0);
+        QVERIFY(w.solidVertexCount() > 0);  // the survey stays
+    }
+
+    void droppingElevationCsvLoadsTerrain()
+    {
+        MainWindow w;
+        QVERIFY(w.loadFiles(QStringList() << kMock, false));
+        QMimeData mime;
+        mime.setUrls(QList<QUrl>() << QUrl::fromLocalFile(kElevation));
+        QDragEnterEvent enter(QPoint(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&w, &enter);
+        QVERIFY(enter.isAccepted());
+        QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&w, &drop);
+        QVERIFY2(w.terrain().isValid(), qPrintable(w.lastError()));
+        QCOMPARE(w.dataset().size(), 5580);
+    }
+
+    void terrainActionsExist()
+    {
+        MainWindow w;
+        QVERIFY(w.findChild<QAction *>("actLoadTerrain"));
+        QVERIFY(w.findChild<QAction *>("actClearTerrain"));
+        QVERIFY(w.findChild<CollapsibleSection *>("terrainSection"));
+    }
+
+    void demoIncludesTheGroundSurface()
+    {
+        MainWindow w;
+        QAction *demo = w.findChild<QAction *>("actMock");
+        QVERIFY(demo);
+        demo->trigger();
+        QVERIFY(!w.dataset().isEmpty());
+        QVERIFY(w.terrain().isValid());
     }
 
     void controlsExist()

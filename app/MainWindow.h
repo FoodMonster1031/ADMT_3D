@@ -2,11 +2,13 @@
 #define ADMT_MAINWINDOW_H
 
 #include "ColorMap.h"
+#include "Contours.h"
 #include "IdwInterpolator.h"
 #include "IsoSurface.h"
 #include "Picking.h"
 #include "SceneBuilder.h"
 #include "SurveyDataset.h"
+#include "TerrainSurface.h"
 #include "ThresholdFilter.h"
 #include "VoxelGrid.h"
 #include <QMainWindow>
@@ -43,8 +45,18 @@ public:
     ~MainWindow() override;
 
     // Loads one or more CSV files (long or wide format) and rebuilds the scene.
+    // Ground-elevation files (x, y, elevation) among them are loaded as the terrain.
     // interactive=false never shows dialogs (used by tests / command line).
     bool loadFiles(const QStringList &paths, bool interactive = true);
+
+    // Real ground surface: x, y, elevation CSV(s). Survey depths are then measured down
+    // from it, and contour lines are drawn on it. Kept when a new survey is loaded.
+    bool loadTerrain(const QStringList &paths, bool interactive = true);
+    bool loadTerrain(const QString &path, bool interactive = true) { return loadTerrain(QStringList() << path, interactive); }
+    void clearTerrain();
+    const TerrainSurface &terrain() const { return m_terrain; }
+    const ContourSet &contours() const { return m_contours; }
+    void setContourInterval(double metres);  // 0 = automatic
 
     // Programmatic control (also used by tests). Fractions are 0..1 of the colour range.
     void setThreshold(ThresholdFilter::Mode mode, double fraction);  // open-ended filter (command line)
@@ -92,6 +104,9 @@ private slots:
     void openFiles();
     void openFolder();
     void openMockData();
+    void openTerrain();
+    void rebuildContours();
+    void updateTerrainLayers();
     void exportScreenshot();
     void rebuildGrid();
     void updateColors();
@@ -126,6 +141,9 @@ private:
     void updateRecentMenu();
     void updateStats();
     void autoGridResolution();
+    void rebuildTerrainSurface();  // m_terrain + m_contours from the elevation points and survey extent
+    void updateTerrainInfo();
+    static bool isElevationFile(const QString &path);
     void rangeFor(RangeMode mode, double *mn, double *mx) const;
     double sliderToValue(int pos) const;
     float isoValue() const;
@@ -151,6 +169,10 @@ private:
     QString m_currentFile;
     QString m_probeText;
     QStringList m_recent;
+    QVector<ElevationPoint> m_elevationPoints;
+    QString m_terrainFile;
+    TerrainSurface m_terrain;
+    ContourSet m_contours;
     QSettings *m_settings = nullptr;
     double m_robustMin = 0.0, m_robustMax = 1.0;
     double m_customMin = 0.0, m_customMax = 1.0;
@@ -162,6 +184,7 @@ private:
     QMenu *m_recentMenu = nullptr;
     QAction *m_actOpen = nullptr, *m_actMock = nullptr, *m_actShot = nullptr, *m_actReset = nullptr;
     QAction *m_actOpenFolder = nullptr;
+    QAction *m_actTerrain = nullptr, *m_actClearTerrain = nullptr;
     QAction *m_actTheme = nullptr;
     QAction *m_actView[4] = {nullptr, nullptr, nullptr, nullptr};
     QActionGroup *m_viewGroup = nullptr;
@@ -180,6 +203,10 @@ private:
     QCheckBox *m_showSolid = nullptr, *m_cutaway = nullptr;
     QSpinBox *m_pointSize = nullptr;
     QDoubleSpinBox *m_exaggeration = nullptr;
+    QCheckBox *m_showContours = nullptr, *m_showTerrain = nullptr;
+    QDoubleSpinBox *m_contourInterval = nullptr;
+    QSlider *m_terrainOpacity = nullptr;
+    QLabel *m_terrainInfo = nullptr;
     QComboBox *m_filterPreset = nullptr;
     QComboBox *m_filterOutside = nullptr;
     QSlider *m_filterFrom = nullptr, *m_filterTo = nullptr;

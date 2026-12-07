@@ -8,6 +8,7 @@
 #include <QStringList>
 #include <QWheelEvent>
 #include <algorithm>
+#include <cmath>
 
 #ifndef GL_PROGRAM_POINT_SIZE
 #define GL_PROGRAM_POINT_SIZE 0x8642
@@ -39,6 +40,7 @@ uniform mediump float uBandLo;
 uniform mediump float uBandHi;
 uniform sampler2D uLut;
 uniform mediump vec3 uLightDir;
+uniform lowp float uAlpha;
 void main() {
     mediump vec3 c = vColor;
     bool dim = false;
@@ -61,7 +63,7 @@ void main() {
         mediump float g = dot(c, vec3(0.299, 0.587, 0.114));
         c = mix(vec3(g), c, 0.12) * 0.55;
     }
-    gl_FragColor = vec4(c, 1.0);
+    gl_FragColor = vec4(c, uAlpha);
 }
 )";
 
@@ -199,6 +201,18 @@ void GLView::setPointSize(float px)
     update();
 }
 
+void GLView::setContourLabels(const QVector<ContourLabel> &labels)
+{
+    m_contourLabels = labels;
+    update();
+}
+
+void GLView::setTerrainOpacity(float alpha)
+{
+    m_terrainAlpha = qBound(0.0f, alpha, 1.0f);
+    update();
+}
+
 void GLView::setTransform(const WorldTransform &xf, const Bounds &b)
 {
     m_xf = xf;
@@ -240,7 +254,7 @@ void GLView::upload(LayerData &l)
     l.dirty = false;
 }
 
-void GLView::drawLayer(LayerData &l, GLenum mode, bool lit, const QMatrix4x4 &mvp, bool band)
+void GLView::drawLayer(LayerData &l, GLenum mode, bool lit, const QMatrix4x4 &mvp, bool band, float alpha)
 {
     if (!l.visible || l.cpu.vertexCount() == 0)
         return;
@@ -250,6 +264,7 @@ void GLView::drawLayer(LayerData &l, GLenum mode, bool lit, const QMatrix4x4 &mv
     const int stride = l.cpu.stride * int(sizeof(float));
     m_program.setUniformValue("uMvp", mvp);
     m_program.setUniformValue("uLit", lit ? 1.0f : 0.0f);
+    m_program.setUniformValue("uAlpha", alpha);
     m_program.setUniformValue("uScalar", l.cpu.scalarColor ? 1.0f : 0.0f);
     m_program.setUniformValue("uBand", (band && m_bandOn) ? (m_bandHide ? 1.0f : 2.0f) : 0.0f);
     m_program.enableAttributeArray(0);
@@ -302,6 +317,18 @@ void GLView::paintGL()
     drawLayer(m_layers[Iso], GL_TRIANGLES, true, mvp);
     drawLayer(m_layers[Points], GL_POINTS, false, mvp);
     drawLayer(m_layers[Voxels], GL_POINTS, false, mvp);
+    drawLayer(m_layers[Contours], GL_LINES, false, mvp);
+    // Ground surface last: see-through, does not hide what lies under it, and pushed back
+    // slightly so the contour lines drawn on it stay crisp.
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(1.0f, 1.0f);
+    drawLayer(m_layers[Terrain], GL_TRIANGLES, true, mvp, false, m_terrainAlpha);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glDepthMask(GL_TRUE);
+    glDisable(GL_BLEND);
     m_program.release();
     m_lut->release();
 
@@ -323,6 +350,8 @@ void GLView::drawOverlay()
         const QMatrix4x4 mvp = m_camera.projectionMatrix(aspect()) * m_camera.viewMatrix();
         if (m_layers[Box].visible)
             drawAxisLabels(p, mvp);
+        if (m_layers[Contours].visible && m_layers[Contours].cpu.vertexCount() > 0)
+            drawContourLabels(p, mvp);
         drawColorBar(p);
         drawGizmo(p);
         p.setPen(c.muted);
@@ -379,6 +408,41 @@ void GLView::drawAxisLabels(QPainter &p, const QMatrix4x4 &mvp)
         p.drawText(s + QPointF(6, -6), QString("Y %1 m").arg(m_bounds.maxY, 0, 'f', 0));
     if (toScreen(m_bounds.minX, m_bounds.minY, m_bounds.minDepth, &s))
         p.drawText(s + QPointF(6, -6), tr("Origin"));
+    p.restore();
+}
+
+void GLView::drawContourLabels(QPainter &p, const QMatrix4x4 &mvp)
+{
+    const OverlayColors c = overlayColors(m_dark);
+    p.save();
+    QFont f = p.font();
+    f.setPointSizeF(8.0);
+    f.setBold(true);
+    p.setFont(f);
+    const QFontMetrics fm(f);
+    QVector<QRectF> used;
+    for (const ContourLabel &l : m_contourLabels) {
+        const QVector3D flat = m_xf.toRender(l.x, l.y, 0.0);
+        const QVector3D r(flat.x(), m_xf.renderYForElevation(l.elevation), flat.z());
+        const QVector4D cl = mvp * QVector4D(r, 1.0f);
+        if (cl.w() <= 0.0f)
+            continue;
+        const QPointF s((cl.x() / cl.w() * 0.5 + 0.5) * width(), (0.5 - cl.y() / cl.w() * 0.5) * height());
+        const QString text = QStringLiteral("%1 m").arg(l.elevation, 0, 'f', l.elevation == std::floor(l.elevation) ? 0 : 1);
+        QRectF box(0, 0, fm.width(text) + 8, fm.height() + 2);
+        box.moveCenter(s);
+        bool overlaps = false;
+        for (const QRectF &u : used)
+            overlaps = overlaps || u.intersects(box);
+        if (overlaps || !rect().contains(box.toRect()))
+            continue;
+        used << box;
+        p.setPen(Qt::NoPen);
+        p.setBrush(c.card);
+        p.drawRoundedRect(box, 4, 4);
+        p.setPen(m_dark ? QColor(240, 214, 160) : QColor(110, 70, 30));
+        p.drawText(box, Qt::AlignCenter, text);
+    }
     p.restore();
 }
 

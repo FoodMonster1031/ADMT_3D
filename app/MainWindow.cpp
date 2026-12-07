@@ -193,6 +193,15 @@ void MainWindow::buildUi()
     m_showTerrain->setToolTip(tr("The see-through ground surface the survey depths are measured from."));
     gf->addRow(m_showContours);
     gf->addRow(m_showTerrain);
+    m_terrainStyle = new QComboBox;
+    m_terrainStyle->setObjectName("terrainStyleCombo");
+    m_terrainStyle->addItems(QStringList() << tr("Elevation bands") << tr("Plain"));
+    m_terrainStyle->setToolTip(tr("Elevation bands: the ground is coloured by height between the contour lines, "
+                                  "like a topographic map (green low, brown and pale high).\n"
+                                  "Plain: one neutral colour."));
+    gf->addRow(tr("Fill"), m_terrainStyle);
+    connect(m_terrainStyle, static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), this,
+            &MainWindow::updateTerrainLayers);
     connect(m_showContours, &QCheckBox::toggled, this, &MainWindow::updateVisibility);
     connect(m_showTerrain, &QCheckBox::toggled, this, &MainWindow::updateVisibility);
     m_contourInterval = new QDoubleSpinBox;
@@ -209,9 +218,10 @@ void MainWindow::buildUi()
     m_terrainOpacity = new QSlider(Qt::Horizontal);
     m_terrainOpacity->setObjectName("terrainOpacitySlider");
     m_terrainOpacity->setRange(0, 100);
-    m_terrainOpacity->setValue(35);
+    m_terrainOpacity->setValue(75);
     gf->addRow(tr("Opacity"), m_terrainOpacity);
     connect(m_terrainOpacity, &QSlider::valueChanged, this, [this](int v) { m_view->setTerrainOpacity(v / 100.0f); });
+    m_view->setTerrainOpacity(m_terrainOpacity->value() / 100.0f);
     auto *terrainButtons = new QHBoxLayout;
     auto *loadTerrainBtn = new QPushButton(tr("Load elevation..."));
     loadTerrainBtn->setCursor(Qt::PointingHandCursor);
@@ -1012,6 +1022,7 @@ void MainWindow::updateTerrainLayers()
         m_view->setLayer(GLView::Terrain, VertexBuffer());
         m_view->setLayer(GLView::Contours, VertexBuffer());
         m_view->setContourLabels(QVector<ContourLabel>());
+        updateElevationLegend();
         return;
     }
     const bool dark = Theme::current() == Theme::Dark;
@@ -1019,15 +1030,49 @@ void MainWindow::updateTerrainLayers()
     const QColor ground = dark ? QColor(150, 128, 96) : QColor(176, 150, 110);
     const QColor minor = dark ? QColor(196, 168, 120) : QColor(130, 92, 52);
     const QColor major = dark ? QColor(255, 226, 160) : QColor(84, 50, 18);
-    m_view->setLayer(GLView::Terrain, SceneBuilder::terrainMesh(m_terrain, ground, xf));
+    const bool bands = terrainStyle() == TerrainBands;
+    m_view->setLayer(GLView::Terrain, bands ? SceneBuilder::terrainBands(m_terrain, m_contours, xf)
+                                            : SceneBuilder::terrainMesh(m_terrain, ground, xf));
     m_view->setLayer(GLView::Contours, SceneBuilder::contourLines(m_contours, minor, major, xf));
     m_view->setContourLabels(m_contours.labels);
+    updateElevationLegend();
+}
+
+void MainWindow::setTerrainOpacity(int percent)
+{
+    m_terrainOpacity->setValue(qBound(0, percent, 100));  // valueChanged -> view
+}
+
+int MainWindow::terrainOpacity() const { return m_terrainOpacity->value(); }
+
+MainWindow::TerrainStyle MainWindow::terrainStyle() const
+{
+    return m_terrainStyle->currentIndex() == TerrainPlain ? TerrainPlain : TerrainBands;
+}
+
+void MainWindow::setTerrainStyle(TerrainStyle style)
+{
+    m_terrainStyle->setCurrentIndex(int(style));  // currentIndexChanged -> updateTerrainLayers
+}
+
+void MainWindow::updateElevationLegend()
+{
+    const bool show = m_terrain.isValid() && !m_data.isEmpty() && terrainStyle() == TerrainBands &&
+                      m_showTerrain->isChecked();
+    QVector<QColor> colors;
+    if (show) {
+        const int bands = m_contours.levels.size() + 1;
+        for (int b = 0; b < bands; ++b)
+            colors << SceneBuilder::elevationBandColor(b, bands);
+    }
+    m_view->setElevationLegend(show ? m_contours.levels : QVector<double>(), colors);
 }
 
 void MainWindow::updateTerrainInfo()
 {
     const bool has = !m_elevationPoints.isEmpty();
-    const QList<QWidget *> controls = {m_showContours, m_showTerrain, m_contourInterval, m_terrainOpacity};
+    const QList<QWidget *> controls = {m_showContours, m_showTerrain, m_terrainStyle, m_contourInterval,
+                                       m_terrainOpacity};
     for (QWidget *w : controls)
         w->setEnabled(has);
     if (QWidget *b = findChild<QWidget *>("clearTerrainButton"))
@@ -1498,6 +1543,7 @@ void MainWindow::updateVisibility()
     m_view->setLayerVisible(GLView::Box, m_showBox->isChecked());
     m_view->setLayerVisible(GLView::Contours, m_showContours->isChecked());
     m_view->setLayerVisible(GLView::Terrain, m_showTerrain->isChecked());
+    updateElevationLegend();
     if (sender() == m_showIso && m_showIso->isChecked())
         updateIso();
 }

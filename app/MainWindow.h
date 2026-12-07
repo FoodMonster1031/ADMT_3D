@@ -40,6 +40,8 @@ public:
     // Value (resistivity) filter goals. Presets use data percentiles, so they work in any unit.
     enum FilterPreset { FilterOff = 0, FilterCustom, FilterLowest, FilterHighest, FilterMiddle };
     enum FilterOutside { OutsideHide = 0, OutsideDim };
+    // How the ground surface is filled: coloured by elevation band (topographic map) or one plain colour.
+    enum TerrainStyle { TerrainBands = 0, TerrainPlain };
 
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
@@ -57,6 +59,10 @@ public:
     const TerrainSurface &terrain() const { return m_terrain; }
     const ContourSet &contours() const { return m_contours; }
     void setContourInterval(double metres);  // 0 = automatic
+    void setTerrainStyle(TerrainStyle style);
+    TerrainStyle terrainStyle() const;
+    void setTerrainOpacity(int percent);  // 0..100
+    int terrainOpacity() const;
 
     // Programmatic control (also used by tests). Fractions are 0..1 of the colour range.
     void setThreshold(ThresholdFilter::Mode mode, double fraction);  // open-ended filter (command line)
@@ -143,6 +149,7 @@ private:
     void autoGridResolution();
     void rebuildTerrainSurface();  // m_terrain + m_contours from the elevation points and survey extent
     void updateTerrainInfo();
+    void updateElevationLegend();
     static bool isElevationFile(const QString &path);
     void rangeFor(RangeMode mode, double *mn, double *mx) const;
     double sliderToValue(int pos) const;
@@ -205,6 +212,7 @@ private:
     QDoubleSpinBox *m_exaggeration = nullptr;
     QCheckBox *m_showContours = nullptr, *m_showTerrain = nullptr;
     QDoubleSpinBox *m_contourInterval = nullptr;
+    QComboBox *m_terrainStyle = nullptr;
     QSlider *m_terrainOpacity = nullptr;
     QLabel *m_terrainInfo = nullptr;
     QComboBox *m_filterPreset = nullptr;

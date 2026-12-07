@@ -36,6 +36,10 @@ int main(int argc, char *argv[])
     QCommandLineOption contour("contour-interval", "Height between contour lines in metres (default: automatic).", "m");
     QCommandLineOption view("view", "Camera: 3d, top, front or side.", "name");
     parser.addOption(view);
+    QCommandLineOption terrainStyle("terrain-style", "Ground surface fill: bands (by elevation, default) or plain.", "style");
+    parser.addOption(terrainStyle);
+    QCommandLineOption terrainOpacity("terrain-opacity", "Ground surface opacity in percent (0-100).", "percent");
+    parser.addOption(terrainOpacity);
     parser.addOption(terrain);
     parser.addOption(contour);
     parser.addOption(logScale);
@@ -56,6 +60,16 @@ int main(int argc, char *argv[])
         qCritical("%s", qPrintable(w.lastError()));
         return 2;
     }
+    if (parser.isSet(terrainStyle)) {
+        const QString st = parser.value(terrainStyle).toLower();
+        if (st != "bands" && st != "plain") {
+            qCritical("--terrain-style expects bands or plain");
+            return 1;
+        }
+        w.setTerrainStyle(st == "plain" ? MainWindow::TerrainPlain : MainWindow::TerrainBands);
+    }
+    if (parser.isSet(terrainOpacity))
+        w.setTerrainOpacity(parser.value(terrainOpacity).toInt());
     if (parser.isSet(contour))
         w.setContourInterval(parser.value(contour).toDouble());
     if (!parser.positionalArguments().isEmpty() && !w.loadFiles(parser.positionalArguments(), !batch)) {

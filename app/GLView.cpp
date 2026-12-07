@@ -207,6 +207,13 @@ void GLView::setContourLabels(const QVector<ContourLabel> &labels)
     update();
 }
 
+void GLView::setElevationLegend(const QVector<double> &levels, const QVector<QColor> &colors)
+{
+    m_elevLevels = levels;
+    m_elevColors = colors.size() == levels.size() + 1 ? colors : QVector<QColor>();
+    update();
+}
+
 void GLView::setTerrainOpacity(float alpha)
 {
     m_terrainAlpha = qBound(0.0f, alpha, 1.0f);
@@ -353,6 +360,8 @@ void GLView::drawOverlay()
         if (m_layers[Contours].visible && m_layers[Contours].cpu.vertexCount() > 0)
             drawContourLabels(p, mvp);
         drawColorBar(p);
+        if (!m_elevColors.isEmpty())
+            drawElevationLegend(p);
         drawGizmo(p);
         p.setPen(c.muted);
         p.drawText(rect().adjusted(0, 0, 0, -8), Qt::AlignHCenter | Qt::AlignBottom,
@@ -442,6 +451,48 @@ void GLView::drawContourLabels(QPainter &p, const QMatrix4x4 &mvp)
         p.drawRoundedRect(box, 4, 4);
         p.setPen(m_dark ? QColor(240, 214, 160) : QColor(110, 70, 30));
         p.drawText(box, Qt::AlignCenter, text);
+    }
+    p.restore();
+}
+
+void GLView::drawElevationLegend(QPainter &p)
+{
+    const OverlayColors c = overlayColors(m_dark);
+    p.save();
+    QFont f = p.font();
+    f.setPointSizeF(8.5);
+    p.setFont(f);
+    const QFontMetrics fm(f);
+    const QString title = tr("Elevation (m)");
+    const int bands = m_elevColors.size();
+    const int swatchH = qBound(4, 180 / qMax(1, bands), 16);
+    // label every k-th level so the text never overlaps
+    const int every = qMax(1, int(std::ceil(double(fm.height()) / swatchH)));
+    int widest = 0;
+    for (double v : m_elevLevels)
+        widest = qMax(widest, fm.width(ColorMap::formatValue(v, 5)));
+    const int cardW = qMax(fm.width(title), 16 + 8 + widest) + 24;
+    const int cardH = bands * swatchH + fm.height() + 30;
+    const QRect card(14, 14, cardW, cardH);
+    p.setPen(c.border);
+    p.setBrush(c.card);
+    p.drawRoundedRect(card, 8, 8);
+    p.setPen(c.fg);
+    p.drawText(QRect(card.left() + 12, card.top() + 8, cardW - 16, fm.height()), Qt::AlignLeft | Qt::AlignVCenter,
+               title);
+    const int x = card.left() + 12, top = card.top() + 14 + fm.height();
+    for (int b = 0; b < bands; ++b) {  // highest band on top, like the colour bar
+        const QRect sw(x, top + (bands - 1 - b) * swatchH, 16, swatchH);
+        p.fillRect(sw, m_elevColors[b]);
+    }
+    p.setPen(c.fg);
+    for (int l = 0; l < m_elevLevels.size(); ++l) {
+        if ((m_elevLevels.size() - 1 - l) % every)
+            continue;
+        const int y = top + (bands - 1 - l) * swatchH;  // boundary between band l and l+1
+        p.drawLine(x + 16, y, x + 20, y);
+        p.drawText(QRect(x + 24, y - fm.height() / 2, widest + 4, fm.height()), Qt::AlignLeft | Qt::AlignVCenter,
+                   ColorMap::formatValue(m_elevLevels[l], 5));
     }
     p.restore();
 }

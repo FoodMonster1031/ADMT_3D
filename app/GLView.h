@@ -40,6 +40,10 @@ public:
     void setLegendTitle(const QString &title);
     // Elevation labels written next to the (major) contour lines.
     void setContourLabels(const QVector<ContourLabel> &labels);
+    // Colour key for the filled elevation bands: band b spans levels[b-1] .. levels[b]
+    // (colors.size() == levels.size() + 1). Empty colors hide the key.
+    void setElevationLegend(const QVector<double> &levels, const QVector<QColor> &colors);
+    int elevationLegendBands() const { return m_elevColors.size(); }
     // Opacity of the ground surface (0..1).
     void setTerrainOpacity(float alpha);
     void setDarkTheme(bool dark);
@@ -92,6 +96,7 @@ private:
     void drawColorBar(QPainter &p);
     void drawGizmo(QPainter &p);
     void drawContourLabels(QPainter &p, const QMatrix4x4 &mvp);
+    void drawElevationLegend(QPainter &p);
     void drawProbe(QPainter &p);
     void drawEmptyState(QPainter &p);
 
@@ -118,6 +123,8 @@ private:
     bool m_bandHide = true;
     float m_bandLo = 0.0f, m_bandHi = 1.0f;
     QVector<ContourLabel> m_contourLabels;
+    QVector<double> m_elevLevels;
+    QVector<QColor> m_elevColors;
     float m_terrainAlpha = 0.35f;
 };
 

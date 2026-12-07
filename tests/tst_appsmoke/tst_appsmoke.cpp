@@ -666,6 +666,36 @@ private slots:
         QCOMPARE(w.dataset().size(), 5580);
     }
 
+    void elevationBandsAreTheDefaultStyle()
+    {
+        MainWindow w;
+        QVERIFY(w.loadFiles(QStringList() << kMock << kElevation, false));
+        auto *style = w.findChild<QComboBox *>("terrainStyleCombo");
+        QVERIFY(style);
+        QVERIFY(style->isEnabled());
+        QCOMPARE(w.terrainStyle(), MainWindow::TerrainBands);
+        QCOMPARE(w.terrainOpacity(), 75);
+        w.setTerrainOpacity(150);
+        QCOMPARE(w.terrainOpacity(), 100);
+        w.setTerrainOpacity(75);
+        const int banded = w.view()->layerVertexCount(GLView::Terrain);
+        QVERIFY(banded > 0);
+        QCOMPARE(w.view()->elevationLegendBands(), w.contours().levels.size() + 1);
+        w.setTerrainStyle(MainWindow::TerrainPlain);
+        QCOMPARE(style->currentIndex(), int(MainWindow::TerrainPlain));
+        QVERIFY(w.view()->layerVertexCount(GLView::Terrain) > 0);
+        QVERIFY(w.view()->layerVertexCount(GLView::Terrain) != banded);
+        QCOMPARE(w.view()->elevationLegendBands(), 0);  // no colour key for a plain surface
+        w.setTerrainStyle(MainWindow::TerrainBands);
+        QCOMPARE(w.view()->layerVertexCount(GLView::Terrain), banded);
+        // the key follows the contour interval
+        w.setContourInterval(5.0);
+        QCOMPARE(w.view()->elevationLegendBands(), w.contours().levels.size() + 1);
+        // and goes away with the surface
+        w.findChild<QCheckBox *>("showTerrainCheck")->setChecked(false);
+        QCOMPARE(w.view()->elevationLegendBands(), 0);
+    }
+
     void terrainActionsExist()
     {
         MainWindow w;

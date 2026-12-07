@@ -22,6 +22,7 @@ Qt 5.7 / OpenGL desktop application for visualising survey data from
   - The range is shaded on both colour bars, and a readout shows the share of points and of the volume. The hover probe sees through hidden values.
 - **Iso-surface** using marching tetrahedra with smooth, gradient-based shading. Turn off the solid volume to see it in full.
 - **Real ground surface with contour lines**: load an `x,y,elevation` file (station GPS / RTK heights or a DEM export) and the whole model hangs from the real terrain. Depths are measured down from the ground at each spot, and elevation contour lines are drawn on a see-through ground surface. Every 5th line is stronger and labelled. The interval is automatic or set by you, and the surface opacity is adjustable (Ground surface section, File → Load ground elevation, Ctrl+E).
+  - **Fill**: *Elevation bands* (default) colours the ground by height between the contour lines, like a topographic map: green low ground, tan and brown slopes, pale high ground, with an **Elevation (m)** key in the view. *Plain* draws one neutral colour.
 - Orbit camera: left-drag to orbit, right-drag to pan, wheel to zoom, double-click to reset.
 - **View presets** on the toolbar and keys 1–4: 3D, Top (plan), Front (X/depth section), Side (Y/depth section).
 - **Hover probe**: point at the volume to read the value and its x / y / depth, honouring the cut-away.
@@ -135,6 +136,7 @@ ADMT3D.exe --classes 1,10,100 survey.csv        # solid classes <1, 1-10, 10-100
 ADMT3D.exe --window-screenshot out.png survey.csv   # render view + legend, then exit
 ADMT3D.exe --terrain elevation.csv survey.csv       # real ground surface with contour lines
 ADMT3D.exe --contour-interval 5 --view top --terrain elevation.csv survey.csv  # 5 m contours, plan view
+ADMT3D.exe --terrain-style plain --terrain-opacity 40 --terrain elevation.csv survey.csv  # plain, more see-through
 ```
 
 ## Build, test, package (local CI/CD)

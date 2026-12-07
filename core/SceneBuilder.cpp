@@ -1,4 +1,5 @@
 #include "SceneBuilder.h"
+#include <algorithm>
 #include <cmath>
 
 WorldTransform::WorldTransform(const Bounds &b, float depthExaggeration, const TerrainSurface &terrain)
@@ -286,5 +287,114 @@ VertexBuffer SceneBuilder::contourLines(const ContourSet &c, const QColor &minor
         push(vb, QVector3D(a.x(), y, a.z()), col);
         push(vb, QVector3D(b.x(), y, b.z()), col);
     }
+    return vb;
+}
+
+// ---------------------------------------------------------------- filled elevation bands
+QColor SceneBuilder::elevationBandColor(int band, int bandCount)
+{
+    struct Stop { double t; int r, g, b; };
+    static const Stop stops[] = {
+        {0.00, 62, 130, 76},    // green lowland
+        {0.30, 150, 178, 96},   // yellow-green
+        {0.55, 214, 190, 122},  // tan
+        {0.80, 168, 112, 66},   // brown
+        {1.00, 238, 230, 216},  // pale high ground
+    };
+    const double t = bandCount > 1 ? qBound(0.0, double(band) / (bandCount - 1), 1.0) : 0.5;
+    int i = 0;
+    while (i < 3 && t > stops[i + 1].t)
+        ++i;
+    const Stop &a = stops[i], &b = stops[i + 1];
+    const double f = (t - a.t) / (b.t - a.t);
+    return QColor(qRound(a.r + (b.r - a.r) * f), qRound(a.g + (b.g - a.g) * f), qRound(a.b + (b.b - a.b) * f));
+}
+
+namespace {
+
+struct GroundPoint { double x, y, h; };
+
+// Part of a convex polygon on one side of the elevation `level` (h is linear on it).
+QVector<GroundPoint> clipAtLevel(const QVector<GroundPoint> &poly, double level, bool keepAbove)
+{
+    QVector<GroundPoint> out;
+    const int n = poly.size();
+    for (int k = 0; k < n; ++k) {
+        const GroundPoint &a = poly[k], &b = poly[(k + 1) % n];
+        const bool ina = keepAbove ? a.h >= level : a.h <= level;
+        const bool inb = keepAbove ? b.h >= level : b.h <= level;
+        if (ina)
+            out << a;
+        if (ina != inb) {
+            const double f = (level - a.h) / (b.h - a.h);
+            out << GroundPoint{a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, level};
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+VertexBuffer SceneBuilder::terrainBands(const TerrainSurface &t, const ContourSet &c, const WorldTransform &xf)
+{
+    VertexBuffer vb;
+    vb.stride = 9;
+    if (!t.isValid())
+        return vb;
+    const QVector<double> &levels = c.levels;
+    const int bands = levels.size() + 1;
+    QVector<QColor> colors;
+    for (int b = 0; b < bands; ++b)
+        colors << elevationBandColor(b, bands);
+    auto render = [&](const GroundPoint &p) {
+        const QVector3D flat = xf.toRender(p.x, p.y, 0.0);
+        return QVector3D(flat.x(), xf.renderYForElevation(p.h), flat.z());
+    };
+    auto addTriangle = [&](const GroundPoint (&tri)[3]) {
+        // the triangle's own plane: every piece of it shares one normal, pointing up
+        const QVector3D r0 = render(tri[0]), r1 = render(tri[1]), r2 = render(tri[2]);
+        QVector3D n = QVector3D::crossProduct(r1 - r0, r2 - r0).normalized();
+        if (n.y() < 0)
+            n = -n;
+        double lo = tri[0].h, hi = tri[0].h;
+        for (const GroundPoint &p : tri) {
+            lo = qMin(lo, p.h);
+            hi = qMax(hi, p.h);
+        }
+        // first band the triangle can touch: levels below its lowest corner are skipped
+        int b = int(std::upper_bound(levels.begin(), levels.end(), lo) - levels.begin());
+        if (b > 0 && levels[b - 1] == lo)
+            --b;
+        for (; b < bands; ++b) {
+            const bool hasLo = b > 0, hasHi = b < bands - 1;
+            if (hasLo && levels[b - 1] >= hi)
+                break;
+            QVector<GroundPoint> poly{tri[0], tri[1], tri[2]};
+            if (hasLo)
+                poly = clipAtLevel(poly, levels[b - 1], true);
+            if (hasHi && poly.size() >= 3)
+                poly = clipAtLevel(poly, levels[b], false);
+            if (poly.size() < 3)
+                continue;
+            const QColor &col = colors[b];
+            for (int k = 1; k + 1 < poly.size(); ++k)  // fan: the piece is convex
+                for (int idx : {0, k, k + 1}) {
+                    const QVector3D p = render(poly[idx]);
+                    vb.data << p.x() << p.y() << p.z() << float(col.redF()) << float(col.greenF())
+                            << float(col.blueF()) << n.x() << n.y() << n.z();
+                }
+        }
+    };
+    for (int j = 0; j + 1 < t.ny(); ++j)
+        for (int i = 0; i + 1 < t.nx(); ++i) {
+            const GroundPoint p00{t.nodeX(i), t.nodeY(j), t.height(i, j)};
+            const GroundPoint p10{t.nodeX(i + 1), t.nodeY(j), t.height(i + 1, j)};
+            const GroundPoint p11{t.nodeX(i + 1), t.nodeY(j + 1), t.height(i + 1, j + 1)};
+            const GroundPoint p01{t.nodeX(i), t.nodeY(j + 1), t.height(i, j + 1)};
+            const GroundPoint a[3] = {p00, p10, p11};
+            const GroundPoint b[3] = {p00, p11, p01};
+            addTriangle(a);
+            addTriangle(b);
+        }
     return vb;
 }

@@ -89,6 +89,11 @@ public:
     static VertexBuffer boundingBox(const Bounds &b, const QColor &color, const WorldTransform &xf);
     // The ground surface as a lit triangle mesh (stride 9, plain colour).
     static VertexBuffer terrainMesh(const TerrainSurface &t, const QColor &color, const WorldTransform &xf);
+    // The ground surface filled with one flat colour per elevation band between contour
+    // levels (a topographic-map tint), lit (stride 9, plain colour).
+    static VertexBuffer terrainBands(const TerrainSurface &t, const ContourSet &c, const WorldTransform &xf);
+    // Colour of band `band` of `bandCount` (0 = lowest): green lowland, tan, brown, pale high ground.
+    static QColor elevationBandColor(int band, int bandCount);
     // GL_LINES of elevation contours on the surface (stride 6); major lines in `major`.
     static VertexBuffer contourLines(const ContourSet &c, const QColor &minor, const QColor &major,
                                      const WorldTransform &xf);

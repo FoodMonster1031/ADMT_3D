@@ -46,6 +46,13 @@ static TerrainSurface flat(double elevation)
     return TerrainSurface(2, 2, 0, 0, 100, 50, QVector<double>(4, elevation));
 }
 
+// Elevation (m) of a render-space height.
+static double elevationOf(const WorldTransform &xf, float renderY)
+{
+    const float y0 = xf.renderYForElevation(0.0), y1 = xf.renderYForElevation(1.0);
+    return double(renderY - y0) / double(y1 - y0);
+}
+
 class TstSceneBuilder : public QObject
 {
     Q_OBJECT
@@ -378,6 +385,76 @@ private slots:
             sawMajor = sawMajor || isMajor;
         }
         QVERIFY(sawMajor);
+    }
+    // ---------------------------------------------------------------- filled elevation bands
+    void bandPaletteRunsLowGreenToHighPale()
+    {
+        const QColor low = SceneBuilder::elevationBandColor(0, 6), high = SceneBuilder::elevationBandColor(5, 6);
+        QVERIFY(low.green() > low.red() && low.green() > low.blue());  // green lowland
+        QVERIFY(high.lightness() > low.lightness());                    // pale high ground
+        QVERIFY(SceneBuilder::elevationBandColor(2, 6) != SceneBuilder::elevationBandColor(3, 6));
+        QCOMPARE(SceneBuilder::elevationBandColor(0, 1).isValid(), true);
+    }
+
+    void bandsCoverTheWholeSurface()
+    {
+        const TerrainSurface t = slope();  // 400 .. 420 m over 100 x 50 m
+        WorldTransform xf(box(), 1.0f, t);
+        const ContourSet c = Contours::trace(t, 2.0, 5);
+        VertexBuffer vb = SceneBuilder::terrainBands(t, c, xf);
+        QCOMPARE(vb.stride, 9);
+        QVERIFY(!vb.scalarColor);
+        QCOMPARE(vb.vertexCount() % 3, 0);
+        double area = 0;
+        for (int v = 0; v < vb.vertexCount(); v += 3) {
+            const float *a = vb.data.constData() + v * 9, *b = a + 9, *d = a + 18;
+            // footprint area of the triangle in render X / Z
+            area += 0.5 * qAbs((b[0] - a[0]) * (d[2] - a[2]) - (d[0] - a[0]) * (b[2] - a[2]));
+        }
+        const double expected = 100.0 * 50.0 * xf.scale() * xf.scale();
+        QVERIFY2(qAbs(area - expected) < expected * 1e-4, qPrintable(QString("%1 vs %2").arg(area).arg(expected)));
+    }
+
+    void eachBandStaysBetweenItsContours()
+    {
+        const TerrainSurface t = slope();
+        WorldTransform xf(box(), 1.0f, t);
+        const ContourSet c = Contours::trace(t, 2.0, 5);  // levels 402 .. 418 -> 10 bands
+        const int bands = c.levels.size() + 1;
+        VertexBuffer vb = SceneBuilder::terrainBands(t, c, xf);
+        QSet<QRgb> seen;
+        for (int v = 0; v < vb.vertexCount(); v += 3) {
+            const float *tri = vb.data.constData() + v * 9;
+            const QColor col = QColor::fromRgbF(tri[3], tri[4], tri[5]);
+            // one flat colour per triangle
+            for (int k = 1; k < 3; ++k)
+                QCOMPARE(QColor::fromRgbF(tri[k * 9 + 3], tri[k * 9 + 4], tri[k * 9 + 5]), col);
+            // which band is it? all corners must lie inside that band's elevations
+            int band = -1;
+            for (int b = 0; b < bands; ++b)
+                if (SceneBuilder::elevationBandColor(b, bands) == col)
+                    band = b;
+            QVERIFY(band >= 0);
+            const double lo = band == 0 ? -1e9 : c.levels[band - 1];
+            const double hi = band == bands - 1 ? 1e9 : c.levels[band];
+            for (int k = 0; k < 3; ++k) {
+                const double h = elevationOf(xf, tri[k * 9 + 1]);
+                QVERIFY2(h >= lo - 0.01 && h <= hi + 0.01, qPrintable(QString("%1 in [%2, %3]").arg(h).arg(lo).arg(hi)));
+            }
+            QVERIFY(QVector3D(tri[6], tri[7], tri[8]).y() > 0.5f);  // normals point up
+            seen.insert(col.rgb());
+        }
+        QCOMPARE(seen.size(), bands);
+    }
+
+    void flatGroundIsOneBand()
+    {
+        const TerrainSurface t = flat(300);
+        WorldTransform xf(box(), 1.0f, t);
+        const ContourSet c = Contours::trace(t, 1.0, 5);
+        VertexBuffer vb = SceneBuilder::terrainBands(t, c, xf);
+        QCOMPARE(vb.vertexCount(), 6);  // one cell, two triangles
+        QCOMPARE(SceneBuilder::terrainBands(TerrainSurface(), c, xf).vertexCount(), 0);
     }
 };
 

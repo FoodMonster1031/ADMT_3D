@@ -57,6 +57,11 @@ public:
     bool bandOn() const { return m_bandOn; }
     bool bandHidesOutside() const { return m_bandHide; }
 
+    // Area selection: left-drag draws a box (instead of orbiting) and emits areaDragged.
+    void setSelectMode(bool on);
+    bool selectMode() const { return m_selectMode; }
+    bool hasSelectionRect() const { return m_dragging; }
+
     OrbitCamera &camera() { return m_camera; }
     const OrbitCamera &camera() const { return m_camera; }
     float aspect() const { return height() > 0 ? float(width()) / height() : 1.0f; }
@@ -69,6 +74,8 @@ signals:
     void hoverMoved(const QPoint &pos);  // mouse moves without buttons
     void hoverLeft();
     void cameraChanged();
+    // The box dragged in select mode, as two opposite corners in normalized device coordinates.
+    void areaDragged(const QPointF &ndcA, const QPointF &ndcB);
 
 protected:
     void initializeGL() override;
@@ -76,6 +83,7 @@ protected:
     void paintGL() override;
     void mousePressEvent(QMouseEvent *e) override;
     void mouseMoveEvent(QMouseEvent *e) override;
+    void mouseReleaseEvent(QMouseEvent *e) override;
     void mouseDoubleClickEvent(QMouseEvent *e) override;
     void wheelEvent(QWheelEvent *e) override;
     void leaveEvent(QEvent *e) override;
@@ -97,6 +105,7 @@ private:
     void drawGizmo(QPainter &p);
     void drawContourLabels(QPainter &p, const QMatrix4x4 &mvp);
     void drawElevationLegend(QPainter &p);
+    void drawSelection(QPainter &p);
     void drawProbe(QPainter &p);
     void drawEmptyState(QPainter &p);
 
@@ -126,6 +135,9 @@ private:
     QVector<double> m_elevLevels;
     QVector<QColor> m_elevColors;
     float m_terrainAlpha = 0.35f;
+    bool m_selectMode = false;
+    bool m_dragging = false;
+    QPoint m_dragStart, m_dragEnd;
 };
 
 #endif

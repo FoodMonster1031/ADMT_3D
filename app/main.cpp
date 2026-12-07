@@ -38,6 +38,8 @@ int main(int argc, char *argv[])
     parser.addOption(view);
     QCommandLineOption terrainStyle("terrain-style", "Ground surface fill: bands (by elevation, default) or plain.", "style");
     parser.addOption(terrainStyle);
+    QCommandLineOption areaOpt("area", "Show the underground only for x0,x1,y0,y1 (metres); surface elsewhere.", "x0,x1,y0,y1");
+    parser.addOption(areaOpt);
     QCommandLineOption terrainOpacity("terrain-opacity", "Ground surface opacity in percent (0-100).", "percent");
     parser.addOption(terrainOpacity);
     parser.addOption(terrain);
@@ -102,6 +104,17 @@ int main(int argc, char *argv[])
             return 1;
         }
         w.setColorRange(mn, mx);
+    }
+    if (parser.isSet(areaOpt)) {
+        const QStringList v = parser.value(areaOpt).split(',');
+        bool ok = v.size() == 4;
+        double n[4] = {0, 0, 0, 0};
+        for (int k = 0; k < 4 && ok; ++k)
+            n[k] = v[k].toDouble(&ok);
+        if (!ok || !w.setArea(SurveyArea::fromCorners(n[0], n[2], n[1], n[3]))) {
+            qCritical("--area expects x0,x1,y0,y1 inside the survey");
+            return 1;
+        }
     }
     if (parser.isSet(view)) {
         const int v = QStringList({"3d", "top", "front", "side"}).indexOf(parser.value(view).toLower());

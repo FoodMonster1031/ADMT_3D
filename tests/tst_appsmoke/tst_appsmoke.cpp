@@ -17,6 +17,7 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QMimeData>
+#include <QSignalSpy>
 #include <QSlider>
 #include <QToolBar>
 #include <QUrl>
@@ -24,6 +25,7 @@
 #include "GLView.h"
 #include "MainWindow.h"
 #include "RecentFiles.h"
+#include "SurveyArea.h"
 #include "Theme.h"
 
 static const QString kMock = QStringLiteral(ADMT_SOURCE_DIR "/data/mock/admt300_survey.csv");
@@ -696,12 +698,134 @@ private slots:
         QCOMPARE(w.view()->elevationLegendBands(), 0);
     }
 
+    void areaOpensTheGroundAndLimitsTheVolume()
+    {
+        MainWindow w;
+        QVERIFY(w.loadFiles(QStringList() << kMock << kElevation, false));
+        QVERIFY(!w.area().isValid());
+        const int fullSolid = w.solidVertexCount();
+        const int fullTerrain = w.view()->layerVertexCount(GLView::Terrain);
+        QVERIFY(w.setArea(SurveyArea::fromCorners(40, 20, 110, 70)));
+        QVERIFY(w.area().isValid());
+        // the volume is only the selected block
+        const VoxelGrid &g = w.viewGrid();
+        QCOMPARE(g.origin().x(), 40.0f);
+        QCOMPARE(g.origin().y(), 20.0f);
+        QVERIFY(qAbs(g.position(g.nx() - 1, 0, 0).x() - 110.f) < 1e-3f);
+        QVERIFY(qAbs(g.position(0, g.ny() - 1, 0).y() - 70.f) < 1e-3f);
+        QCOMPARE(g.nz(), w.grid().nz());
+        QVERIFY(w.solidVertexCount() > 0 && w.solidVertexCount() < fullSolid);
+        // the ground is cut open over it (more pieces at the edges, but less surface)
+        QVERIFY(w.view()->layerVertexCount(GLView::Terrain) > 0);
+        QVERIFY(w.view()->layerVertexCount(GLView::Terrain) != fullTerrain);
+        // section sliders run over the selected block
+        QCOMPARE(w.findChild<QSlider *>("sliceXSlider")->maximum(), g.nx() - 1);
+        // the typed ranges show the area
+        QCOMPARE(w.findChild<QDoubleSpinBox *>("areaMinX")->value(), 40.0);
+        QCOMPARE(w.findChild<QDoubleSpinBox *>("areaMaxY")->value(), 70.0);
+        // survey points outside the area are not drawn
+        auto *pts = w.findChild<QCheckBox *>("showPointsCheck");
+        pts->setChecked(true);
+        int inside = 0;
+        for (const SurveyPoint &p : w.dataset().points())
+            if (p.x >= 40 && p.x <= 110 && p.y >= 20 && p.y <= 70)
+                ++inside;
+        QCOMPARE(w.visiblePointCount(), inside);
+
+        w.clearArea();
+        QVERIFY(!w.area().isValid());
+        QCOMPARE(w.viewGrid().nx(), w.grid().nx());
+        QCOMPARE(w.solidVertexCount(), fullSolid);
+        QCOMPARE(w.view()->layerVertexCount(GLView::Terrain), fullTerrain);
+        QCOMPARE(w.visiblePointCount(), w.dataset().size());
+    }
+
+    void areaIsClampedAndRejectedOutside()
+    {
+        MainWindow w;
+        QVERIFY(w.loadFiles(QStringList() << kMock, false));
+        QVERIFY(w.setArea(SurveyArea::fromCorners(-50, -50, 60, 30)));
+        QCOMPARE(w.area().minX, 0.0);
+        QCOMPARE(w.area().minY, 0.0);
+        QVERIFY(!w.setArea(SurveyArea::fromCorners(500, 500, 600, 600)));
+        QVERIFY(!w.lastError().isEmpty());
+        QCOMPARE(w.area().maxX, 60.0);  // the previous area stays
+        MainWindow empty;
+        QVERIFY(!empty.setArea(SurveyArea::fromCorners(0, 0, 10, 10)));  // nothing loaded
+    }
+
+    void probeOnlySeesTheSelectedBlock()
+    {
+        MainWindow w;
+        QVERIFY(w.loadFiles(QStringList() << kMock, false));
+        QVERIFY(w.setArea(SurveyArea::fromCorners(60, 30, 90, 70)));
+        w.view()->setViewPreset(OrbitCamera::Top);
+        QVERIFY(w.probeAt(QPointF(0.0, 0.0)).hit);         // survey centre (75, 50) is inside
+        QVERIFY(!w.probeAt(QPointF(-0.6, 0.0)).hit);       // far west: no volume there
+    }
+
+    void areaFollowsANewSurveyOrIsDropped()
+    {
+        MainWindow w;
+        QVERIFY(w.loadFiles(QStringList() << kMock, false));
+        QVERIFY(w.setArea(SurveyArea::fromCorners(40, 20, 110, 70)));
+        QVERIFY(w.loadFiles(QStringList() << QStringLiteral(ADMT_TEST_DATA "/valid_long.csv"), false));
+        QVERIFY(!w.area().isValid());  // a new survey starts with the whole of it
+    }
+
+    void dragOnTheMapSelectsTheArea()
+    {
+        MainWindow w;
+        QVERIFY(w.loadFiles(QStringList() << kMock << kElevation, false));
+        QAction *select = w.findChild<QAction *>("actSelectArea");
+        QVERIFY(select && select->isCheckable());
+        select->setChecked(true);
+        QVERIFY(w.view()->selectMode());
+        QVERIFY(w.findChild<QAction *>("actViewTop")->isChecked());  // a map to draw on
+        // a box around the centre of the plan view
+        w.selectAreaFromView(QPointF(-0.2, -0.2), QPointF(0.2, 0.2));
+        QVERIFY(w.area().isValid());
+        QVERIFY(w.area().contains(75, 50));
+        QVERIFY(w.area().minX > 0 && w.area().maxX < 150);
+        QVERIFY(!select->isChecked());                                  // one box per click
+        QVERIFY(!w.view()->selectMode());
+        QVERIFY(w.findChild<QAction *>("actView3D")->isChecked());      // look at it in 3D
+        QVERIFY(w.view()->camera().pitch() > 30.0f);                     // from above the ground
+        // a click without dragging is not an area
+        const SurveyArea before = w.area();
+        select->setChecked(true);
+        w.selectAreaFromView(QPointF(0.1, 0.1), QPointF(0.1, 0.1));
+        QCOMPARE(w.area().minX, before.minX);
+    }
+
+    void viewEmitsTheDraggedBox()
+    {
+        MainWindow w;
+        QVERIFY(w.loadFiles(QStringList() << kMock, false));
+        GLView *v = w.view();
+        v->resize(800, 600);
+        v->setSelectMode(true);
+        QSignalSpy spy(v, SIGNAL(areaDragged(QPointF, QPointF)));
+        QTest::mousePress(v, Qt::LeftButton, Qt::NoModifier, QPoint(200, 150));
+        QTest::mouseMove(v, QPoint(500, 400));
+        QMouseEvent move(QEvent::MouseMove, QPointF(600, 450), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(v, &move);
+        QVERIFY(v->hasSelectionRect());
+        QTest::mouseRelease(v, Qt::LeftButton, Qt::NoModifier, QPoint(600, 450));
+        QCOMPARE(spy.count(), 1);
+        const QPointF a = spy.at(0).at(0).toPointF(), b = spy.at(0).at(1).toPointF();
+        QVERIFY(qAbs(a.x() - v->toNdc(QPoint(200, 150)).x()) < 1e-6);
+        QVERIFY(qAbs(b.y() - v->toNdc(QPoint(600, 450)).y()) < 1e-6);
+        QVERIFY(!v->hasSelectionRect());
+    }
+
     void terrainActionsExist()
     {
         MainWindow w;
         QVERIFY(w.findChild<QAction *>("actLoadTerrain"));
         QVERIFY(w.findChild<QAction *>("actClearTerrain"));
         QVERIFY(w.findChild<CollapsibleSection *>("terrainSection"));
+        QVERIFY(w.findChild<CollapsibleSection *>("areaSection"));
     }
 
     void demoIncludesTheGroundSurface()

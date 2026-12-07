@@ -369,6 +369,8 @@ void GLView::drawOverlay()
                       "1-4 views  ·  Double-click reset"));
         if (m_probeVisible)
             drawProbe(p);
+        if (m_selectMode)
+            drawSelection(p);
     }
 
     if (m_dropHighlight) {
@@ -416,7 +418,10 @@ void GLView::drawAxisLabels(QPainter &p, const QMatrix4x4 &mvp)
     if (m_bounds.sizeY() > 0 && toScreen(m_bounds.minX, m_bounds.maxY, m_bounds.minDepth, &s))
         p.drawText(s + QPointF(6, -6), QString("Y %1 m").arg(m_bounds.maxY, 0, 'f', 0));
     if (toScreen(m_bounds.minX, m_bounds.minY, m_bounds.minDepth, &s))
-        p.drawText(s + QPointF(6, -6), tr("Origin"));
+        p.drawText(s + QPointF(6, -6), (m_bounds.minX == 0 && m_bounds.minY == 0)
+                                           ? tr("Origin")
+                                           : QStringLiteral("x %1, y %2 m").arg(m_bounds.minX, 0, 'f', 0)
+                                                 .arg(m_bounds.minY, 0, 'f', 0));
     p.restore();
 }
 
@@ -494,6 +499,33 @@ void GLView::drawElevationLegend(QPainter &p)
         p.drawText(QRect(x + 24, y - fm.height() / 2, widest + 4, fm.height()), Qt::AlignLeft | Qt::AlignVCenter,
                    ColorMap::formatValue(m_elevLevels[l], 5));
     }
+    p.restore();
+}
+
+void GLView::drawSelection(QPainter &p)
+{
+    const OverlayColors c = overlayColors(m_dark);
+    p.save();
+    if (m_dragging) {
+        QColor fill = c.accent;
+        fill.setAlpha(45);
+        p.setPen(QPen(c.accent, 2, Qt::DashLine));
+        p.setBrush(fill);
+        p.drawRect(QRect(m_dragStart, m_dragEnd).normalized());
+    }
+    // what to do, above the mouse hints
+    const QString hint = tr("Drag a box on the map to open the ground there  ·  A or Esc to cancel");
+    QFont f = p.font();
+    f.setBold(true);
+    p.setFont(f);
+    const QFontMetrics fm(f);
+    QRect box(0, 0, fm.width(hint) + 24, fm.height() + 12);
+    box.moveCenter(QPoint(width() / 2, height() - 52));
+    p.setPen(c.accent);
+    p.setBrush(c.card);
+    p.drawRoundedRect(box, 6, 6);
+    p.setPen(c.fg);
+    p.drawText(box, Qt::AlignCenter, hint);
     p.restore();
 }
 
@@ -668,8 +700,35 @@ void GLView::drawEmptyState(QPainter &p)
 }
 
 // ---------------------------------------------------------------- input
+void GLView::setSelectMode(bool on)
+{
+    m_selectMode = on;
+    m_probeVisible = false;
+    m_dragging = false;
+    setCursor(on ? Qt::CrossCursor : Qt::ArrowCursor);
+    update();
+}
+
+void GLView::mouseReleaseEvent(QMouseEvent *e)
+{
+    if (m_dragging && e->button() == Qt::LeftButton) {
+        m_dragging = false;
+        m_dragEnd = e->pos();
+        update();
+        emit areaDragged(toNdc(m_dragStart), toNdc(m_dragEnd));
+        return;
+    }
+    QOpenGLWidget::mouseReleaseEvent(e);
+}
+
 void GLView::mousePressEvent(QMouseEvent *e)
 {
+    if (m_selectMode && e->button() == Qt::LeftButton) {
+        m_dragging = true;
+        m_dragStart = m_dragEnd = e->pos();
+        update();
+        return;
+    }
     m_lastPos = e->pos();
     if (m_probeVisible) {
         m_probeVisible = false;
@@ -679,6 +738,11 @@ void GLView::mousePressEvent(QMouseEvent *e)
 
 void GLView::mouseMoveEvent(QMouseEvent *e)
 {
+    if (m_dragging) {
+        m_dragEnd = e->pos();
+        update();
+        return;
+    }
     const QPoint d = e->pos() - m_lastPos;
     m_lastPos = e->pos();
     if (e->buttons() & Qt::LeftButton) {
@@ -686,7 +750,8 @@ void GLView::mouseMoveEvent(QMouseEvent *e)
     } else if (e->buttons() & (Qt::RightButton | Qt::MiddleButton)) {
         m_camera.pan(d.x() / float(qMax(1, height())), d.y() / float(qMax(1, height())));
     } else {
-        emit hoverMoved(e->pos());
+        if (!m_selectMode)  // no value read-out while picking an area
+            emit hoverMoved(e->pos());
         return;
     }
     emit cameraChanged();

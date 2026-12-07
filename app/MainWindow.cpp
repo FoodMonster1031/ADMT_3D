@@ -45,6 +45,7 @@
 #include <QStyle>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <cmath>
@@ -89,6 +90,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent)
     buildMenus();
     buildToolBar();
     updateTerrainInfo();
+    syncAreaWidgets();
     restoreSettings();
     statusBar()->showMessage(tr("Drop a CSV file onto the window, press Ctrl+O to open one, or Ctrl+M for the demo survey."));
 }
@@ -234,6 +236,42 @@ void MainWindow::buildUi()
     terrainButtons->addWidget(clearTerrainBtn);
     gf->addRow(terrainButtons);
     addSection(tr("Ground surface"), "terrainSection", gf, true);
+
+    // Area of interest: open the ground over a rectangle and show the volume under it
+    auto *af = newForm();
+    m_areaInfo = new QLabel;
+    m_areaInfo->setObjectName("muted");
+    m_areaInfo->setWordWrap(true);
+    af->addRow(m_areaInfo);
+    m_areaButton = new QToolButton;
+    m_areaButton->setObjectName("selectAreaButton");
+    m_areaButton->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    m_areaButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    af->addRow(m_areaButton);
+    const char *areaNames[4] = {"areaMinX", "areaMaxX", "areaMinY", "areaMaxY"};
+    for (int k = 0; k < 4; ++k) {
+        m_areaEdit[k] = new QDoubleSpinBox;
+        m_areaEdit[k]->setObjectName(QLatin1String(areaNames[k]));
+        m_areaEdit[k]->setRange(-1e7, 1e7);
+        m_areaEdit[k]->setDecimals(1);
+        m_areaEdit[k]->setSuffix(tr(" m"));
+        m_areaEdit[k]->setKeyboardTracking(false);
+        connect(m_areaEdit[k], &QDoubleSpinBox::editingFinished, this, &MainWindow::applyAreaEdits);
+    }
+    for (int axis = 0; axis < 2; ++axis) {
+        auto *row = new QHBoxLayout;
+        row->addWidget(m_areaEdit[axis * 2], 1);
+        auto *dash = new QLabel(QStringLiteral("–"));
+        row->addWidget(dash);
+        row->addWidget(m_areaEdit[axis * 2 + 1], 1);
+        af->addRow(axis == 0 ? tr("X") : tr("Y"), row);
+    }
+    auto *wholeBtn = new QPushButton(tr("Show whole survey"));
+    wholeBtn->setObjectName("clearAreaButton");
+    wholeBtn->setCursor(Qt::PointingHandCursor);
+    connect(wholeBtn, &QPushButton::clicked, this, &MainWindow::clearArea);
+    af->addRow(wholeBtn);
+    addSection(tr("Area"), "areaSection", af, true);
 
     // Colour
     auto *cf = newForm();
@@ -484,6 +522,22 @@ void MainWindow::buildActions()
     m_actClearTerrain->setObjectName("actClearTerrain");
     connect(m_actClearTerrain, &QAction::triggered, this, &MainWindow::clearTerrain);
 
+    m_actSelectArea = new QAction(tr("Select area"), this);
+    m_actSelectArea->setObjectName("actSelectArea");
+    m_actSelectArea->setCheckable(true);
+    m_actSelectArea->setShortcut(QKeySequence(Qt::Key_A));
+    m_actSelectArea->setToolTip(tr("Drag a box on the map to open the ground there and see the 3D volume below (A)"));
+    connect(m_actSelectArea, &QAction::toggled, this, &MainWindow::onSelectAreaToggled);
+    m_areaButton->setDefaultAction(m_actSelectArea);
+    m_actClearArea = new QAction(tr("Show whole survey"), this);
+    m_actClearArea->setObjectName("actClearArea");
+    m_actClearArea->setShortcut(QKeySequence(Qt::SHIFT + Qt::Key_A));
+    connect(m_actClearArea, &QAction::triggered, this, &MainWindow::clearArea);
+    auto *cancel = new QAction(this);  // Esc leaves area selection
+    cancel->setShortcut(QKeySequence(Qt::Key_Escape));
+    connect(cancel, &QAction::triggered, this, [this]() { m_actSelectArea->setChecked(false); });
+    addAction(cancel);
+
     m_actMock = new QAction(style()->standardIcon(QStyle::SP_FileDialogContentsView), tr("Demo"), this);
     m_actMock->setObjectName("actMock");
     m_actMock->setShortcut(QKeySequence(Qt::CTRL + Qt::Key_M));
@@ -524,6 +578,7 @@ void MainWindow::buildActions()
         connect(m_actView[i], &QAction::triggered, this, [this, preset]() { m_view->setViewPreset(preset); });
     }
     m_actView[0]->setChecked(true);
+    connect(m_view, &GLView::areaDragged, this, &MainWindow::selectAreaFromView);
 
     m_actTheme = new QAction(tr("Light theme"), this);
     m_actTheme->setObjectName("actToggleTheme");
@@ -553,6 +608,9 @@ void MainWindow::buildMenus()
         view->addAction(a);
     view->addAction(m_actReset);
     view->addSeparator();
+    view->addAction(m_actSelectArea);
+    view->addAction(m_actClearArea);
+    view->addSeparator();
     view->addAction(m_actTheme);
     if (QDockWidget *dock = findChild<QDockWidget *>("controlsDock")) {
         QAction *panel = dock->toggleViewAction();
@@ -580,6 +638,8 @@ void MainWindow::buildToolBar()
     for (QAction *a : m_actView)
         tb->addAction(a);
     tb->addAction(m_actReset);
+    tb->addSeparator();
+    tb->addAction(m_actSelectArea);
     tb->addSeparator();
     tb->addAction(m_actShot);
     auto *spacer = new QWidget;
@@ -874,9 +934,11 @@ bool MainWindow::loadFiles(const QStringList &allPaths, bool interactive)
     autoGridResolution();
     m_view->setViewPreset(OrbitCamera::Perspective3D);
     m_actView[0]->setChecked(true);
+    m_area = SurveyArea();  // a new survey is shown whole
     rebuildTerrainSurface();  // the ground surface spans the new survey
     rebuildGrid();
     updateTerrainInfo();
+    syncAreaWidgets();
 
     const Bounds lb = m_data.bounds();
     QString msg = tr("Loaded %1: %2 points, depth %3\u2013%4 m")
@@ -1031,10 +1093,14 @@ void MainWindow::updateTerrainLayers()
     const QColor minor = dark ? QColor(196, 168, 120) : QColor(130, 92, 52);
     const QColor major = dark ? QColor(255, 226, 160) : QColor(84, 50, 18);
     const bool bands = terrainStyle() == TerrainBands;
-    m_view->setLayer(GLView::Terrain, bands ? SceneBuilder::terrainBands(m_terrain, m_contours, xf)
-                                            : SceneBuilder::terrainMesh(m_terrain, ground, xf));
-    m_view->setLayer(GLView::Contours, SceneBuilder::contourLines(m_contours, minor, major, xf));
-    m_view->setContourLabels(m_contours.labels);
+    m_view->setLayer(GLView::Terrain, bands ? SceneBuilder::terrainBands(m_terrain, m_contours, xf, m_area)
+                                            : SceneBuilder::terrainMesh(m_terrain, ground, xf, m_area));
+    m_view->setLayer(GLView::Contours, SceneBuilder::contourLines(m_contours, minor, major, xf, m_area));
+    QVector<ContourLabel> labels;
+    for (const ContourLabel &l : m_contours.labels)
+        if (!m_area.strictlyContains(l.x, l.y))  // no labels floating over the opening
+            labels << l;
+    m_view->setContourLabels(labels);
     updateElevationLegend();
 }
 
@@ -1095,6 +1161,143 @@ void MainWindow::updateTerrainInfo()
                                .arg(m_contours.interval));
 }
 
+// ---------------------------------------------------------------- area of interest
+bool MainWindow::setArea(const SurveyArea &requested)
+{
+    m_lastError.clear();
+    if (m_data.isEmpty() || m_grid.isEmpty()) {
+        m_lastError = tr("Load a survey before selecting an area.");
+        return false;
+    }
+    const SurveyArea a = requested.clampedTo(m_data.bounds());
+    const VoxelGrid g = a.isValid() ? m_grid.cropped(a) : VoxelGrid();
+    if (g.isEmpty()) {
+        m_lastError = tr("The selected area is outside the survey.");
+        statusBar()->showMessage(m_lastError, 5000);
+        syncAreaWidgets();
+        return false;
+    }
+    m_area = a;
+    m_areaGrid = g;
+    resetSliceRanges();
+    refreshAll();
+    syncAreaWidgets();
+    statusBar()->showMessage(tr("Showing the underground of x %1–%2 m, y %3–%4 m")
+                                 .arg(a.minX, 0, 'f', 1).arg(a.maxX, 0, 'f', 1)
+                                 .arg(a.minY, 0, 'f', 1).arg(a.maxY, 0, 'f', 1), 6000);
+    return true;
+}
+
+void MainWindow::clearArea()
+{
+    if (!m_area.isValid())
+        return;
+    m_area = SurveyArea();
+    m_areaGrid = VoxelGrid();
+    resetSliceRanges();
+    refreshAll();
+    syncAreaWidgets();
+}
+
+void MainWindow::applyAreaEdits()
+{
+    if (m_data.isEmpty())
+        return;
+    const SurveyArea a = SurveyArea::fromCorners(m_areaEdit[0]->value(), m_areaEdit[2]->value(),
+                                                 m_areaEdit[1]->value(), m_areaEdit[3]->value());
+    const Bounds b = m_data.bounds();
+    // typing the whole survey back in means "no area"
+    if (a.isValid() && a.minX <= b.minX && a.maxX >= b.maxX && a.minY <= b.minY && a.maxY >= b.maxY) {
+        clearArea();
+        return;
+    }
+    if (a.minX == m_area.minX && a.maxX == m_area.maxX && a.minY == m_area.minY && a.maxY == m_area.maxY)
+        return;
+    setArea(a);
+}
+
+void MainWindow::onSelectAreaToggled(bool on)
+{
+    m_view->setSelectMode(on);
+    if (on) {  // draw on the map
+        m_actView[1]->setChecked(true);
+        m_view->setViewPreset(OrbitCamera::Top);
+        statusBar()->showMessage(tr("Drag a box on the map to open the ground there. Esc cancels."));
+    }
+}
+
+void MainWindow::selectAreaFromView(const QPointF &ndcA, const QPointF &ndcB)
+{
+    if (std::fabs(ndcA.x() - ndcB.x()) < 0.01 || std::fabs(ndcA.y() - ndcB.y()) < 0.01) {
+        statusBar()->showMessage(tr("Drag to draw a box (a click is not an area)."), 4000);
+        return;  // stay in select mode for another try
+    }
+    // the box's corners on the ground (a level plane at the middle of the terrain)
+    const WorldTransform xf = transform();
+    const double ground = m_terrain.isValid() ? 0.5 * (m_terrain.minElevation() + m_terrain.maxElevation()) : 0.0;
+    const QPointF corners[4] = {ndcA, ndcB, QPointF(ndcA.x(), ndcB.y()), QPointF(ndcB.x(), ndcA.y())};
+    double x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+    int hits = 0;
+    for (const QPointF &c : corners) {
+        QVector3D origin, dir;
+        m_view->camera().ray(float(c.x()), float(c.y()), m_view->aspect(), &origin, &dir);
+        double x, y;
+        if (!Picking::pickGround(origin, dir, xf, ground, &x, &y))
+            continue;
+        x0 = hits ? qMin(x0, x) : x; x1 = hits ? qMax(x1, x) : x;
+        y0 = hits ? qMin(y0, y) : y; y1 = hits ? qMax(y1, y) : y;
+        ++hits;
+    }
+    if (hits < 2 || !setArea(SurveyArea::fromCorners(x0, y0, x1, y1))) {
+        statusBar()->showMessage(m_lastError.isEmpty() ? tr("The box does not cover the survey.") : m_lastError, 5000);
+        return;
+    }
+    m_actSelectArea->setChecked(false);  // one box per click on "Select area"
+    m_actView[0]->setChecked(true);      // and look into it in 3D
+    m_view->setViewPreset(OrbitCamera::Perspective3D);
+    m_view->camera().orbit(0.0f, 15.0f);  // from a little higher: the opening and the map around it
+    m_view->update();
+}
+
+void MainWindow::resetSliceRanges()
+{
+    const VoxelGrid &g = viewGrid();
+    for (int a = 0; a < 3; ++a) {
+        const int n = a == 0 ? g.nx() : a == 1 ? g.ny() : g.nz();
+        QSignalBlocker block(m_slice[a]);
+        m_slice[a]->setRange(0, qMax(0, n - 1));
+        m_slice[a]->setValue(n / 2);
+    }
+}
+
+void MainWindow::syncAreaWidgets()
+{
+    const bool has = !m_data.isEmpty();
+    for (QDoubleSpinBox *e : m_areaEdit)
+        e->setEnabled(has);
+    if (m_actSelectArea)
+        m_actSelectArea->setEnabled(has);
+    if (m_actClearArea)
+        m_actClearArea->setEnabled(m_area.isValid());
+    if (QWidget *b = findChild<QWidget *>("clearAreaButton"))
+        b->setEnabled(m_area.isValid());
+    const Bounds b = m_data.bounds();
+    const double v[4] = {m_area.isValid() ? m_area.minX : b.minX, m_area.isValid() ? m_area.maxX : b.maxX,
+                         m_area.isValid() ? m_area.minY : b.minY, m_area.isValid() ? m_area.maxY : b.maxY};
+    for (int k = 0; k < 4; ++k) {
+        QSignalBlocker block(m_areaEdit[k]);
+        m_areaEdit[k]->setValue(has ? v[k] : 0.0);
+    }
+    if (!has)
+        m_areaInfo->setText(tr("Load a survey, then pick an area to see the underground there."));
+    else if (!m_area.isValid())
+        m_areaInfo->setText(tr("Whole survey shown. Click <b>Select area</b> (A) and drag a box on the map, "
+                               "or type X / Y ranges: the ground opens there and the 3D volume below it is shown."));
+    else
+        m_areaInfo->setText(tr("Underground shown for <b>%1 × %2 m</b>; elsewhere only the surface.")
+                                .arg(m_area.sizeX(), 0, 'f', 0).arg(m_area.sizeY(), 0, 'f', 0));
+}
+
 void MainWindow::exportScreenshot()
 {
     const QString base = m_currentFile.isEmpty() ? QStringLiteral("admt3d") : QFileInfo(m_currentFile).baseName();
@@ -1121,6 +1324,8 @@ void MainWindow::showShortcuts()
                                 "<tr><td><b>Ctrl+O</b></td><td>Open CSV (or drag &amp; drop)</td></tr>"
                                 "<tr><td><b>Ctrl+M</b></td><td>Demo survey</td></tr>"
                                 "<tr><td><b>Ctrl+E</b></td><td>Load ground elevation (contour lines)</td></tr>"
+                                "<tr><td><b>A</b></td><td>Select an area on the map to look underground</td></tr>"
+                                "<tr><td><b>Shift+A</b></td><td>Show the whole survey again</td></tr>"
                                 "<tr><td><b>Ctrl+S</b></td><td>Save screenshot</td></tr>"
                                 "<tr><td><b>Ctrl+T</b></td><td>Dark / light theme</td></tr>"
                                 "<tr><td><b>F9</b></td><td>Show / hide the control panel</td></tr>"
@@ -1166,12 +1371,8 @@ void MainWindow::rebuildGrid()
     m_gridMs = timer.elapsed();
     QApplication::restoreOverrideCursor();
 
-    for (int a = 0; a < 3; ++a) {
-        const int n = a == 0 ? m_grid.nx() : a == 1 ? m_grid.ny() : m_grid.nz();
-        QSignalBlocker block(m_slice[a]);
-        m_slice[a]->setRange(0, qMax(0, n - 1));
-        m_slice[a]->setValue(n / 2);
-    }
+    m_areaGrid = m_grid.cropped(m_area);  // a new grid keeps the selected area
+    resetSliceRanges();
     refreshAll();
     const Bounds b = m_data.bounds();
     m_info->setText(tr("<table cellspacing='2'>"
@@ -1296,9 +1497,10 @@ void MainWindow::updateTransform()
 {
     if (m_data.isEmpty())
         return;
-    m_view->setTransform(transform(), m_data.bounds());
+    const Bounds shown = m_area.limit(m_data.bounds());
+    m_view->setTransform(transform(), shown);
     const QColor boxColor = Theme::current() == Theme::Dark ? QColor(200, 200, 200) : QColor(90, 96, 108);
-    m_view->setLayer(GLView::Box, SceneBuilder::boundingBox(m_data.bounds(), boxColor, transform()));
+    m_view->setLayer(GLView::Box, SceneBuilder::boundingBox(shown, boxColor, transform()));
     updateTerrainLayers();
     updateColors();
     updateIso();
@@ -1436,15 +1638,23 @@ void MainWindow::updateFilter()
         return;
     }
 
+    const VoxelGrid &grid = viewGrid();
     m_visiblePoints = ThresholdFilter::filterPoints(m_data, lo, hi);
-    m_visibleVoxels = ThresholdFilter::filterVoxels(m_grid, lo, hi);
+    if (m_area.isValid()) {  // only the readings under the selected area
+        QVector<int> inside;
+        for (int idx : m_visiblePoints)
+            if (m_area.contains(m_data.at(idx).x, m_data.at(idx).y))
+                inside << idx;
+        m_visiblePoints = inside;
+    }
+    m_visibleVoxels = ThresholdFilter::filterVoxels(grid, lo, hi);
     m_view->setLayer(GLView::Points, SceneBuilder::pointCloud(m_data, m_visiblePoints, cm, transform()));
-    m_view->setLayer(GLView::Voxels, SceneBuilder::voxelCloud(m_grid, m_visibleVoxels, cm, transform()));
+    m_view->setLayer(GLView::Voxels, SceneBuilder::voxelCloud(grid, m_visibleVoxels, cm, transform()));
 
     // 3D bodies of the selected zone (closed together with the see-through volume faces)
-    if (active && hide && !m_grid.isEmpty()) {
-        const TriangleMesh body = IsoSurface::extractBand(m_grid, lo, hi, cm.usesLogSpace());
-        m_view->setLayer(GLView::Band, SceneBuilder::scalarMesh(body, m_grid, cm, transform()));
+    if (active && hide && !grid.isEmpty()) {
+        const TriangleMesh body = IsoSurface::extractBand(grid, lo, hi, cm.usesLogSpace());
+        m_view->setLayer(GLView::Band, SceneBuilder::scalarMesh(body, grid, cm, transform()));
     } else {
         m_view->setLayer(GLView::Band, VertexBuffer());
     }
@@ -1454,7 +1664,7 @@ void MainWindow::updateFilter()
         return;
     }
     int valid = 0;
-    for (float v : m_grid.data())
+    for (float v : grid.data())
         if (!std::isnan(v))
             ++valid;
     const int ptPct = qRound(100.0 * m_visiblePoints.size() / qMax(1, m_data.size()));
@@ -1475,7 +1685,7 @@ void MainWindow::updateFilter()
 
 void MainWindow::updateSlices()
 {
-    if (m_grid.isEmpty())
+    if (viewGrid().isEmpty())
         return;
     const ColorMap cm = currentColorMap();
     VertexBuffer all;
@@ -1483,11 +1693,11 @@ void MainWindow::updateSlices()
     const SceneBuilder::Axis axes[3] = {SceneBuilder::AxisX, SceneBuilder::AxisY, SceneBuilder::AxisZ};
     for (int a = 0; a < 3; ++a) {
         const int idx = m_slice[a]->value();
-        const QVector3D pos = m_grid.position(a == 0 ? idx : 0, a == 1 ? idx : 0, a == 2 ? idx : 0);
+        const QVector3D pos = viewGrid().position(a == 0 ? idx : 0, a == 1 ? idx : 0, a == 2 ? idx : 0);
         const float coord = a == 0 ? pos.x() : a == 1 ? pos.y() : pos.z();
         m_sliceLabel[a]->setText(QString("%1 m").arg(coord, 0, 'f', 0));
         if (m_sliceOn[a]->isChecked())
-            all.data += SceneBuilder::slice(m_grid, axes[a], idx, cm, transform()).data;
+            all.data += SceneBuilder::slice(viewGrid(), axes[a], idx, cm, transform()).data;
     }
     m_view->setLayer(GLView::Slices, all);
     updateSolid();
@@ -1495,14 +1705,14 @@ void MainWindow::updateSlices()
 
 void MainWindow::updateSolid()
 {
-    if (m_grid.isEmpty())
+    if (viewGrid().isEmpty())
         return;
     BlockCut cut;
     cut.enabled = m_cutaway->isChecked();
     cut.i = m_slice[0]->value();
     cut.j = m_slice[1]->value();
     cut.k = m_slice[2]->value();
-    m_view->setLayer(GLView::Solid, SceneBuilder::solidBlock(m_grid, cut, currentColorMap(), transform()));
+    m_view->setLayer(GLView::Solid, SceneBuilder::solidBlock(viewGrid(), cut, currentColorMap(), transform()));
 }
 
 int MainWindow::solidVertexCount() const { return m_view->layerVertexCount(GLView::Solid); }
@@ -1516,13 +1726,13 @@ void MainWindow::computeIso()
 {
     const float iso = isoValue();
     m_isoLabel->setText(formatValue(iso));
-    m_iso = IsoSurface::extract(m_grid, iso);
+    m_iso = IsoSurface::extract(viewGrid(), iso);
     m_view->setLayer(GLView::Iso, SceneBuilder::mesh(m_iso, currentColorMap().map(iso), transform()));
 }
 
 void MainWindow::updateIso()
 {
-    if (m_grid.isEmpty())
+    if (viewGrid().isEmpty())
         return;
     if (m_showIso->isChecked()) {
         computeIso();
@@ -1551,7 +1761,7 @@ void MainWindow::updateVisibility()
 // ---------------------------------------------------------------- probe
 void MainWindow::onHover(const QPoint &pos)
 {
-    if (m_grid.isEmpty())
+    if (viewGrid().isEmpty())
         return;
     const PickResult r = probeAt(m_view->toNdc(pos));
     m_view->setProbe(r.hit, pos, m_probeText);
@@ -1560,7 +1770,7 @@ void MainWindow::onHover(const QPoint &pos)
 PickResult MainWindow::probeAt(const QPointF &ndc)
 {
     PickResult r;
-    if (m_grid.isEmpty()) {
+    if (viewGrid().isEmpty()) {
         m_probeText.clear();
         return r;
     }
@@ -1573,7 +1783,7 @@ PickResult MainWindow::probeAt(const QPointF &ndc)
     cut.k = m_slice[2]->value();
     const double inf = std::numeric_limits<double>::infinity();
     const bool hiding = filterActive() && m_filterOutside->currentIndex() == OutsideHide;
-    r = Picking::pickVolume(m_grid, cut, transform(), origin, dir, hiding ? m_filterLo : -inf,
+    r = Picking::pickVolume(viewGrid(), cut, transform(), origin, dir, hiding ? m_filterLo : -inf,
                             hiding ? m_filterHi : inf);
     if (r.hit) {
         m_probeText = tr("%1  %2\nx %3 m  ·  y %4 m  ·  depth %5 m")
@@ -1643,7 +1853,7 @@ void MainWindow::setIsoFraction(double fraction)
 {
     QSignalBlocker b(m_isoSlider);
     m_isoSlider->setValue(qRound(qBound(0.0, fraction, 1.0) * kSliderSteps));
-    if (!m_grid.isEmpty())
+    if (!viewGrid().isEmpty())
         computeIso();
 }
 

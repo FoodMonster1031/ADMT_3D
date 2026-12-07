@@ -23,6 +23,10 @@ public:
                                  const QVector3D &origin, const QVector3D &dir,
                                  double bandLo = -std::numeric_limits<double>::infinity(),
                                  double bandHi = std::numeric_limits<double>::infinity());
+    // Where a render-space ray meets the level plane at `elevation` (m): survey x / y.
+    // False if the ray runs level or away from it.
+    static bool pickGround(const QVector3D &origin, const QVector3D &dir, const WorldTransform &xf,
+                           double elevation, double *x, double *y);
 };
 
 #endif

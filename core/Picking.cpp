@@ -67,3 +67,17 @@ PickResult Picking::pickVolume(const VoxelGrid &grid, const BlockCut &cut, const
     }
     return res;
 }
+
+bool Picking::pickGround(const QVector3D &origin, const QVector3D &dir, const WorldTransform &xf, double elevation,
+                         double *x, double *y)
+{
+    if (std::fabs(dir.y()) < 1e-9f)
+        return false;
+    const float t = (xf.renderYForElevation(elevation) - origin.y()) / dir.y();
+    if (t < 0.0f)
+        return false;
+    const QVector3D s = xf.toSurvey(origin + dir * t);  // x / y do not depend on the height
+    *x = s.x();
+    *y = s.y();
+    return true;
+}

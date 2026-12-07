@@ -7,6 +7,7 @@
 #include "IsoSurface.h"
 #include "Picking.h"
 #include "SceneBuilder.h"
+#include "SurveyArea.h"
 #include "SurveyDataset.h"
 #include "TerrainSurface.h"
 #include "ThresholdFilter.h"
@@ -59,6 +60,16 @@ public:
     const TerrainSurface &terrain() const { return m_terrain; }
     const ContourSet &contours() const { return m_contours; }
     void setContourInterval(double metres);  // 0 = automatic
+
+    // Area of interest: the ground is opened over this rectangle and only the volume
+    // under it is drawn (surface elsewhere). Cut to the survey; false if it misses it.
+    bool setArea(const SurveyArea &area);
+    void clearArea();
+    const SurveyArea &area() const { return m_area; }
+    // Box dragged on the view (normalized device corners) -> area on the ground.
+    void selectAreaFromView(const QPointF &ndcA, const QPointF &ndcB);
+    // The volume being drawn: the selected area's part of the grid, or the whole grid.
+    const VoxelGrid &viewGrid() const { return m_area.isValid() ? m_areaGrid : m_grid; }
     void setTerrainStyle(TerrainStyle style);
     TerrainStyle terrainStyle() const;
     void setTerrainOpacity(int percent);  // 0..100
@@ -113,6 +124,8 @@ private slots:
     void openTerrain();
     void rebuildContours();
     void updateTerrainLayers();
+    void applyAreaEdits();
+    void onSelectAreaToggled(bool on);
     void exportScreenshot();
     void rebuildGrid();
     void updateColors();
@@ -150,6 +163,8 @@ private:
     void rebuildTerrainSurface();  // m_terrain + m_contours from the elevation points and survey extent
     void updateTerrainInfo();
     void updateElevationLegend();
+    void resetSliceRanges();     // section sliders over viewGrid(), centred
+    void syncAreaWidgets();
     static bool isElevationFile(const QString &path);
     void rangeFor(RangeMode mode, double *mn, double *mx) const;
     double sliderToValue(int pos) const;
@@ -180,6 +195,8 @@ private:
     QString m_terrainFile;
     TerrainSurface m_terrain;
     ContourSet m_contours;
+    SurveyArea m_area;
+    VoxelGrid m_areaGrid;
     QSettings *m_settings = nullptr;
     double m_robustMin = 0.0, m_robustMax = 1.0;
     double m_customMin = 0.0, m_customMax = 1.0;
@@ -192,6 +209,7 @@ private:
     QAction *m_actOpen = nullptr, *m_actMock = nullptr, *m_actShot = nullptr, *m_actReset = nullptr;
     QAction *m_actOpenFolder = nullptr;
     QAction *m_actTerrain = nullptr, *m_actClearTerrain = nullptr;
+    QAction *m_actSelectArea = nullptr, *m_actClearArea = nullptr;
     QAction *m_actTheme = nullptr;
     QAction *m_actView[4] = {nullptr, nullptr, nullptr, nullptr};
     QActionGroup *m_viewGroup = nullptr;
@@ -215,6 +233,9 @@ private:
     QComboBox *m_terrainStyle = nullptr;
     QSlider *m_terrainOpacity = nullptr;
     QLabel *m_terrainInfo = nullptr;
+    QDoubleSpinBox *m_areaEdit[4] = {nullptr, nullptr, nullptr, nullptr};  // min x, max x, min y, max y
+    QLabel *m_areaInfo = nullptr;
+    class QToolButton *m_areaButton = nullptr;
     QComboBox *m_filterPreset = nullptr;
     QComboBox *m_filterOutside = nullptr;
     QSlider *m_filterFrom = nullptr, *m_filterTo = nullptr;

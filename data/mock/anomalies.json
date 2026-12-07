@@ -1,0 +1,119 @@
+{
+  "description": "Mock ADMT-300 resistivity survey ground truth (generated earth model)",
+  "columns": {
+    "x": "m along line",
+    "y": "m across lines",
+    "z": "depth m (positive down)",
+    "resistivity": "ohm-m"
+  },
+  "seed": 42,
+  "config": {
+    "lines": 6,
+    "stations": 31,
+    "station_spacing": 5.0,
+    "line_spacing": 20.0,
+    "depth_step": 10,
+    "max_depth": 300,
+    "geology_seed": 2024,
+    "noise": 0.02,
+    "noise_at_max_depth": 0.07,
+    "line_static": 0.03,
+    "spike_rate": 0.003,
+    "instrument_min": 0.0001,
+    "instrument_max": 200.0
+  },
+  "layers": [
+    {
+      "name": "clay_soil_cover",
+      "base": 15.0,
+      "undulation": 4.0,
+      "log10_rho": -3.3
+    },
+    {
+      "name": "weathered_zone",
+      "base": 60.0,
+      "undulation": 12.0,
+      "log10_rho": -2.0
+    },
+    {
+      "name": "saturated_gravel_aquifer",
+      "base": 110.0,
+      "undulation": 14.0,
+      "log10_rho": -0.7
+    },
+    {
+      "name": "fractured_bedrock",
+      "base": 180.0,
+      "undulation": 16.0,
+      "log10_rho": 0.8
+    },
+    {
+      "name": "fresh_bedrock",
+      "base": null,
+      "undulation": 0.0,
+      "log10_rho": 1.95,
+      "log10_per_m": 0.001
+    }
+  ],
+  "fault": {
+    "name": "normal_fault",
+    "x0": 48.0,
+    "dip_dx": 0.36,
+    "strike_dx": 0.05,
+    "throw": 30.0,
+    "core_width": 5.0,
+    "core_log10_drop": 1.0,
+    "core_depth": [
+      40.0,
+      280.0
+    ]
+  },
+  "anomalies": [
+    {
+      "name": "fault_water_zone",
+      "kind": "low",
+      "center": [
+        105.0,
+        60.0,
+        150.0
+      ],
+      "description": "water-bearing fault core (gouge + fractures)",
+      "background": 6.829028193341935,
+      "expected": 0.6829046360490003
+    },
+    {
+      "name": "karst_cavity",
+      "kind": "low",
+      "center": [
+        110.0,
+        40.0,
+        200.0
+      ],
+      "radii": [
+        14.0,
+        14.0,
+        10.0
+      ],
+      "log10_rho": -1.0,
+      "description": "water-filled karst cavity beside the fault",
+      "background": 122.2141828303328,
+      "expected": 0.10089100236175275
+    },
+    {
+      "name": "dolerite_dike",
+      "kind": "high",
+      "center": [
+        25.0,
+        20.0,
+        70.0
+      ],
+      "half_width": 4.0,
+      "y_end": 60.0,
+      "top": 25.0,
+      "log10_rho": 2.0,
+      "description": "resistive dike, strikes along y",
+      "background": 0.15209760270328262,
+      "expected": 99.70281725980134
+    }
+  ]
+}

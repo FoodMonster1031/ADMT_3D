@@ -1,0 +1,7 @@
+build/
+dist/
+data/raw/
+__pycache__/
+*.pyc
+*.user
+Makefile*

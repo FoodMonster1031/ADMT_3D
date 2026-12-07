@@ -92,17 +92,17 @@ x,y,elevation
 
 - Load it with **File → Load ground elevation** (Ctrl+E), the **Load elevation…** button, `--terrain file.csv`, or just open or drop it together with the survey files. It is recognised by its header and kept when you load another survey.
 - The heights are interpolated (inverse distance) onto a grid over the survey area, so scattered GPS points and dense DEM exports both work. The x / y values must use the survey's local coordinates.
+- The ground is drawn exactly over the 3D data, so the surface and the volume always cover the same area and any box you select has an underground. Heights measured outside the survey still shape the surface near its edges.
 - Without an elevation file the ground is flat, as before.
 
 ### Mock data
 `scripts/generate_mock_data.py` writes the survey in both formats:
 - `data/mock/layers/admt300_z010m.csv` … `z300m.csv`: one file per depth, like the ADMT export. **Demo (Ctrl+M)** loads these.
 - `data/mock/admt300_survey.csv`: the same values in one combined file. A test checks that the two match exactly.
-- `data/mock/admt300_elevation.csv`: ground heights for the demo, written by `scripts/generate_mock_elevation.py` (411–445 m: a gentle slope, a hill to the north-east, a knoll to the south-west and a stream valley). It combines RTK-style heights at the 186 stations with a 12.5 m DEM grid reaching 75 m around the survey (594 points), so the map shows the land the survey sits in. **Demo** loads it too.
+- `data/mock/anomalies.json`: the ground truth (see below).
+- `data/mock/admt300_elevation.csv`: RTK-style ground heights at the 793 stations, written by `scripts/generate_mock_elevation.py` (414–448 m: a gentle slope, a hill to the north-east, a knoll to the south-west and a stream valley). **Demo** loads it too.
 
-The ground surface covers the survey plus any heights measured around it, up to one survey width on each side, and the view is framed on all of it. The 3D volume and the area you can open stay within the survey.
-
- The survey has 6 lines × 31 stations at 5 m spacing, depths 10–300 m, and 5,580 rows. Values run from about 0.0002 to 200 Ω·m, like the field data.
+ The survey covers a 300 m × 240 m site: 13 lines 20 m apart × 61 stations at 5 m spacing, depths 10–300 m, and 23,790 rows. Values run from about 0.0002 to 200 Ω·m, like the field data.
 
 The data comes from a geological earth model, modelled in log10(resistivity):
 
@@ -118,6 +118,8 @@ The model also includes:
 - **Normal fault** dipping about 70°. The east block (the side the fault leans over) is dropped 30 m, and the fault core is a conductive water-bearing zone.
 - **Water-filled karst cavity** beside the fault at 200 m.
 - **Resistive dolerite dike** cutting through the cover and the aquifer.
+- **Resistive granite boss** in the north-east, around 100–185 m deep.
+- **Conductive clay lens** in the weathered zone in the north-west.
 - **Natural variation within each layer** that is similar at neighbouring points, as in real rock. The similarity extends further sideways than vertically.
 
 Measurement effects come from `--seed`; the geology stays fixed:

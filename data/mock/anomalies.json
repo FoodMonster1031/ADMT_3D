@@ -8,8 +8,8 @@
   },
   "seed": 42,
   "config": {
-    "lines": 6,
-    "stations": 31,
+    "lines": 13,
+    "stations": 61,
     "station_spacing": 5.0,
     "line_spacing": 20.0,
     "depth_step": 10,
@@ -57,7 +57,7 @@
   ],
   "fault": {
     "name": "normal_fault",
-    "x0": 48.0,
+    "x0": 119.5,
     "dip_dx": 0.36,
     "strike_dx": 0.05,
     "throw": 30.0,
@@ -73,20 +73,20 @@
       "name": "fault_water_zone",
       "kind": "low",
       "center": [
-        105.0,
-        60.0,
+        180.0,
+        130.0,
         150.0
       ],
       "description": "water-bearing fault core (gouge + fractures)",
-      "background": 6.829028193341935,
-      "expected": 0.6829046360490003
+      "background": 6.460325529632697,
+      "expected": 0.6460325592278877
     },
     {
       "name": "karst_cavity",
       "kind": "low",
       "center": [
+        185.0,
         110.0,
-        40.0,
         200.0
       ],
       "radii": [
@@ -96,24 +96,61 @@
       ],
       "log10_rho": -1.0,
       "description": "water-filled karst cavity beside the fault",
-      "background": 122.2141828303328,
-      "expected": 0.10089100236175275
+      "background": 110.621535526633,
+      "expected": 0.10016839453109823
     },
     {
       "name": "dolerite_dike",
       "kind": "high",
       "center": [
-        25.0,
-        20.0,
+        100.0,
+        110.0,
         70.0
       ],
       "half_width": 4.0,
-      "y_end": 60.0,
+      "y_start": 75.0,
+      "y_end": 145.0,
       "top": 25.0,
       "log10_rho": 2.0,
       "description": "resistive dike, strikes along y",
-      "background": 0.15209760270328262,
-      "expected": 99.70281725980134
+      "background": 0.2708648887201888,
+      "expected": 96.12086449554356
+    },
+    {
+      "name": "granite_boss",
+      "kind": "high",
+      "center": [
+        245.0,
+        190.0,
+        140.0
+      ],
+      "radii": [
+        28.0,
+        24.0,
+        45.0
+      ],
+      "log10_rho": 2.2,
+      "description": "resistive granite intrusion in the north-east",
+      "background": 5.291281307790066,
+      "expected": 158.3598910825255
+    },
+    {
+      "name": "clay_lens",
+      "kind": "low",
+      "center": [
+        55.0,
+        195.0,
+        38.0
+      ],
+      "radii": [
+        26.0,
+        18.0,
+        9.0
+      ],
+      "log10_rho": -3.3,
+      "description": "conductive clay lens in the weathered zone, north-west",
+      "background": 0.007212454420524654,
+      "expected": 0.0005015085031310942
     }
   ]
 }

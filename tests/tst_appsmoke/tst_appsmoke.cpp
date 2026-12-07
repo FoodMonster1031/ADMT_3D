@@ -545,7 +545,7 @@ private slots:
         QVERIFY(enter.isAccepted());
         QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(&w, &drop);
-        QCOMPARE(w.dataset().size(), 6 * 31 * 30);
+        QCOMPARE(w.dataset().size(), 13 * 61 * 30);
         QCOMPARE(w.dataset().bounds().maxDepth, 300.0);
     }
 
@@ -592,13 +592,13 @@ private slots:
     {
         MainWindow w;
         QVERIFY2(w.loadFiles(QStringList() << kMock << kElevation, false), qPrintable(w.lastError()));
-        QCOMPARE(w.dataset().size(), 5580);  // elevation rows are not survey points
+        QCOMPARE(w.dataset().size(), 13 * 61 * 30);  // elevation rows are not survey points
         QVERIFY(w.terrain().isValid());
         // an elevation file on its own keeps the current survey
         MainWindow w2;
         QVERIFY(w2.loadFiles(QStringList() << kMock, false));
         QVERIFY(w2.loadFiles(QStringList() << kElevation, false));
-        QCOMPARE(w2.dataset().size(), 5580);
+        QCOMPARE(w2.dataset().size(), 13 * 61 * 30);
         QVERIFY(w2.terrain().isValid());
     }
 
@@ -668,7 +668,7 @@ private slots:
         QDropEvent drop(QPointF(10, 10), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(&w, &drop);
         QVERIFY2(w.terrain().isValid(), qPrintable(w.lastError()));
-        QCOMPARE(w.dataset().size(), 5580);
+        QCOMPARE(w.dataset().size(), 13 * 61 * 30);
     }
 
     void elevationBandsAreTheDefaultStyle()
@@ -761,9 +761,9 @@ private slots:
     {
         MainWindow w;
         QVERIFY(w.loadFiles(QStringList() << kMock, false));
-        QVERIFY(w.setArea(SurveyArea::fromCorners(60, 30, 90, 70)));
+        QVERIFY(w.setArea(SurveyArea::fromCorners(135, 105, 165, 135)));
         w.view()->setViewPreset(OrbitCamera::Top);
-        QVERIFY(w.probeAt(QPointF(0.0, 0.0)).hit);         // survey centre (75, 50) is inside
+        QVERIFY(w.probeAt(QPointF(0.0, 0.0)).hit);         // survey centre (150, 120) is inside
         QVERIFY(!w.probeAt(QPointF(-0.6, 0.0)).hit);       // far west: no volume there
     }
 
@@ -788,8 +788,8 @@ private slots:
         // a box around the centre of the plan view
         w.selectAreaFromView(QPointF(-0.2, -0.2), QPointF(0.2, 0.2));
         QVERIFY(w.area().isValid());
-        QVERIFY(w.area().contains(75, 50));
-        QVERIFY(w.area().minX > 0 && w.area().maxX < 150);
+        QVERIFY(w.area().contains(150, 120));  // the middle of the 300 x 240 m survey
+        QVERIFY(w.area().minX > 0 && w.area().maxX < 300);
         QVERIFY(!select->isChecked());                                  // one box per click
         QVERIFY(!w.view()->selectMode());
         QVERIFY(w.findChild<QAction *>("actView3D")->isChecked());      // look at it in 3D
@@ -822,25 +822,27 @@ private slots:
         QVERIFY(!v->hasSelectionRect());
     }
 
-    void demoGroundReachesBeyondTheSurvey()
+    void demoGroundAndVolumeCoverTheSameArea()
     {
         MainWindow w;
         QVERIFY(w.loadFiles(QStringList() << kMock << kElevation, false));
         const Bounds b = w.dataset().bounds();
+        QCOMPARE(b.sizeX(), 300.0);  // a site wide enough to pick areas in
+        QCOMPARE(b.sizeY(), 240.0);
+        // the ground is drawn exactly over the 3D data: no surface without an underground
         const TerrainSurface &t = w.terrain();
-        // the demo ground is measured well around the survey block
-        QVERIFY(t.minX() <= b.minX - 50 && t.maxX() >= b.maxX + 50);
-        QVERIFY(t.minY() <= b.minY - 50 && t.maxY() >= b.maxY + 50);
-        // contours run over the surrounding ground too
-        bool outside = false;
-        for (const ContourSegment &s : w.contours().segments)
-            outside = outside || s.x0 < b.minX - 10 || s.y0 > b.maxY + 10;
-        QVERIFY(outside);
-        // the volume stays under the survey, and an area dragged half outside is cut to it
+        QCOMPARE(t.minX(), b.minX);
+        QCOMPARE(t.minY(), b.minY);
+        QVERIFY(qAbs(t.maxX() - b.maxX) < 1e-6);
+        QVERIFY(qAbs(t.maxY() - b.maxY) < 1e-6);
+        // so any box on the ground opens a volume, corners included
+        QVERIFY(w.setArea(SurveyArea::fromCorners(b.maxX - 60, b.maxY - 60, b.maxX, b.maxY)));
+        QVERIFY(w.solidVertexCount() > 0);
+        QVERIFY(w.setArea(SurveyArea::fromCorners(b.minX, b.minY, b.minX + 40, b.minY + 40)));
+        QVERIFY(w.solidVertexCount() > 0);
+        // a box dragged past the edge is cut to the data
         QVERIFY(w.setArea(SurveyArea::fromCorners(-60, -60, 40, 40)));
         QCOMPARE(w.area().minX, b.minX);
-        QCOMPARE(w.area().minY, b.minY);
-        QVERIFY(!w.setArea(SurveyArea::fromCorners(-70, -70, -20, -20)));  // ground only, no survey
     }
 
     void viewPresetFromCodeLightsItsButton()
@@ -881,16 +883,17 @@ private slots:
     {
         MainWindow w;
         QVERIFY(w.loadFiles(QStringList() << kMock << kElevation, false));
-        QVERIFY(w.setArea(SurveyArea::fromCorners(0, 9, 150, 100)));
+        const Bounds b = w.dataset().bounds();
+        QVERIFY(w.setArea(SurveyArea::fromCorners(b.minX, 9, b.maxX, b.maxY)));
         QVERIFY(w.statusBar()->currentMessage().contains("underground"));
         w.clearArea();
         // the status bar must not keep claiming that an area is shown
         QVERIFY(!w.statusBar()->currentMessage().contains("underground of"));
         QVERIFY(w.statusBar()->currentMessage().contains("whole survey", Qt::CaseInsensitive));
         // typing the whole survey back into the boxes clears it the same way
-        QVERIFY(w.setArea(SurveyArea::fromCorners(0, 9, 150, 100)));
+        QVERIFY(w.setArea(SurveyArea::fromCorners(b.minX, 9, b.maxX, b.maxY)));
         auto *minY = w.findChild<QDoubleSpinBox *>("areaMinY");
-        minY->setValue(0.0);
+        minY->setValue(b.minY);
         emit minY->editingFinished();
         QVERIFY(!w.area().isValid());
         QVERIFY(!w.statusBar()->currentMessage().contains("underground of"));

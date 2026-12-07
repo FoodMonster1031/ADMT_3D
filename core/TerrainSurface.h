@@ -41,13 +41,10 @@ public:
     // ---- building: inverse-distance weighting onto an nx * ny grid over [minX,maxX] x [minY,maxY]
     static TerrainSurface fromPoints(const QVector<ElevationPoint> &points, double minX, double maxX,
                                      double minY, double maxY, int nx, int ny);
-    // Grid over coverage(points, survey) (a zero-width side, e.g. one survey line, is padded),
-    // resolution chosen automatically.
+    // Grid over the survey footprint, i.e. exactly where there is 3D data under the ground
+    // (a zero-width side, e.g. one survey line, is padded). Heights measured outside it
+    // still shape the surface near the edges. Resolution chosen automatically.
     static TerrainSurface fromPoints(const QVector<ElevationPoint> &points, const Bounds &survey);
-    // The ground to draw: the survey footprint grown to the measured heights around it, but
-    // by at most one survey width (the longer side) on each side, so a large DEM tile does
-    // not spread the grid thin over a small survey. Depths are the survey's.
-    static Bounds coverage(const QVector<ElevationPoint> &points, const Bounds &survey);
 
     bool isValid() const { return m_nx >= 2 && m_ny >= 2 && m_h.size() == m_nx * m_ny; }
     int nx() const { return m_nx; }

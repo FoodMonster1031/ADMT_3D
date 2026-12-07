@@ -21,6 +21,22 @@ class TstContours : public QObject
 {
     Q_OBJECT
 private slots:
+    void nodeOnALevelGivesNoEmptySegments()
+    {
+        // heights given to the centimetre often put a grid node exactly on a level: the
+        // cells around it must not emit zero-length pieces there
+        QVector<double> h{5, 5, 5,
+                          5, 10, 5,
+                          5, 5, 15};
+        const TerrainSurface t(3, 3, 0, 0, 10, 10, h);
+        const ContourSet c = Contours::trace(t, 5.0);
+        QCOMPARE(c.levels, QVector<double>() << 10.0);
+        QVERIFY(!c.segments.isEmpty());
+        for (const ContourSegment &s : c.segments)
+            QVERIFY2(std::hypot(s.x1 - s.x0, s.y1 - s.y0) > 1e-9,
+                     qPrintable(QString("empty segment at %1, %2").arg(s.x0).arg(s.y0)));
+    }
+
     void niceIntervals_data()
     {
         QTest::addColumn<double>("range");

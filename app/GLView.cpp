@@ -747,6 +747,8 @@ void GLView::mouseMoveEvent(QMouseEvent *e)
     m_lastPos = e->pos();
     if (e->buttons() & Qt::LeftButton) {
         m_camera.orbit(-d.x() * 0.4f, d.y() * 0.4f);
+        if (!d.isNull())
+            emit orbited();
     } else if (e->buttons() & (Qt::RightButton | Qt::MiddleButton)) {
         m_camera.pan(d.x() / float(qMax(1, height())), d.y() / float(qMax(1, height())));
     } else {

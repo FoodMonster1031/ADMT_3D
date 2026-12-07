@@ -578,6 +578,11 @@ void MainWindow::buildActions()
         connect(m_actView[i], &QAction::triggered, this, [this, preset]() { m_view->setViewPreset(preset); });
     }
     m_actView[0]->setChecked(true);
+    // turning the camera by hand leaves Top/Front/Side: it is a free 3D view now
+    connect(m_view, &GLView::orbited, this, [this]() {
+        if (!m_actView[0]->isChecked())
+            m_actView[0]->setChecked(true);
+    });
     connect(m_view, &GLView::areaDragged, this, &MainWindow::selectAreaFromView);
 
     m_actTheme = new QAction(tr("Light theme"), this);
@@ -1197,6 +1202,7 @@ void MainWindow::clearArea()
     resetSliceRanges();
     refreshAll();
     syncAreaWidgets();
+    statusBar()->showMessage(tr("Whole survey shown again"), 4000);
 }
 
 void MainWindow::applyAreaEdits()

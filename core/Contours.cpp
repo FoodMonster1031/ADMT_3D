@@ -86,6 +86,9 @@ ContourSet Contours::trace(const TerrainSurface &t, double interval, int majorEv
                     }
                 }
                 auto addSeg = [&](int e0, int e1) {
+                    // a node exactly on the level gives two crossings at that node: no line
+                    if (std::hypot(ex[e1] - ex[e0], ey[e1] - ey[e0]) <= 1e-9 * (std::fabs(px[1] - px[0]) + 1.0))
+                        return;
                     c.segments.append(ContourSegment{ex[e0], ey[e0], ex[e1], ey[e1], L, li});
                 };
                 if (mask == 5 || mask == 10) {

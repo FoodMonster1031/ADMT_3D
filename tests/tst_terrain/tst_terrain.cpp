@@ -175,52 +175,22 @@ private slots:
         QVERIFY(qAbs(t.elevationAt(150, 40) - 25) < 0.5);
     }
 
-    void coverageOfPointsInsideIsTheSurvey()
+    void groundStopsAtTheSurvey()
     {
-        Bounds b;
-        b.minX = 0; b.maxX = 150; b.minY = 0; b.maxY = 100; b.minDepth = 10; b.maxDepth = 300;
-        b.valid = true;
-        const Bounds c = TerrainSurface::coverage(planePoints(400, 0, 0, 5, 20), b);  // 0..80 x 0..80
-        QVERIFY(c.valid);
-        QCOMPARE(c.minX, 0.0); QCOMPARE(c.maxX, 150.0);
-        QCOMPARE(c.minY, 0.0); QCOMPARE(c.maxY, 100.0);
-        QCOMPARE(c.minDepth, 10.0); QCOMPARE(c.maxDepth, 300.0);
-    }
-
-    void groundAroundTheSurveyIsKept()
-    {
-        // heights measured 75 m beyond the survey on every side: the surface reaches them
+        // heights measured beyond the survey shape the edges, but the surface is drawn
+        // only where there is 3D data under it
         Bounds b;
         b.minX = 0; b.maxX = 150; b.minY = 0; b.maxY = 100; b.valid = true;
         QVector<ElevationPoint> pts;
         for (double y = -75; y <= 175; y += 25)
             for (double x = -75; x <= 225; x += 25)
                 pts << ElevationPoint{x, y, 400 + 0.1 * x};
-        const Bounds c = TerrainSurface::coverage(pts, b);
-        QCOMPARE(c.minX, -75.0); QCOMPARE(c.maxX, 225.0);
-        QCOMPARE(c.minY, -75.0); QCOMPARE(c.maxY, 175.0);
         const TerrainSurface t = TerrainSurface::fromPoints(pts, b);
-        QCOMPARE(t.minX(), -75.0);
-        QVERIFY(qAbs(t.maxX() - 225.0) < 1e-9);
-        QCOMPARE(t.minY(), -75.0);
-        QVERIFY(qAbs(t.maxY() - 175.0) < 1e-9);
-        QVERIFY(qAbs(t.elevationAt(-75, 0) - 392.5) < 0.5);
-        // still fine enough over the survey: at least 129 nodes on the long side
-        QVERIFY(t.nx() >= 129);
-    }
-
-    void groundAroundTheSurveyIsLimited()
-    {
-        // a DEM tile kilometres wide must not spread the grid thin over a small survey:
-        // at most one survey width of ground on each side
-        Bounds b;
-        b.minX = 0; b.maxX = 150; b.minY = 0; b.maxY = 100; b.valid = true;
-        QVector<ElevationPoint> pts{ElevationPoint{-10000, -10000, 400}, ElevationPoint{10000, 10000, 500},
-                                    ElevationPoint{75, 50, 450}};
-        const Bounds c = TerrainSurface::coverage(pts, b);
-        QCOMPARE(c.minX, -150.0); QCOMPARE(c.maxX, 300.0);
-        QCOMPARE(c.minY, -150.0); QCOMPARE(c.maxY, 250.0);
-        QVERIFY(!TerrainSurface::coverage(pts, Bounds()).valid);
+        QCOMPARE(t.minX(), 0.0);
+        QVERIFY(qAbs(t.maxX() - 150.0) < 1e-9);
+        QCOMPARE(t.minY(), 0.0);
+        QVERIFY(qAbs(t.maxY() - 100.0) < 1e-9);
+        QVERIFY(qAbs(t.elevationAt(150, 50) - 415.0) < 0.5);
     }
 
     void fromPointsResolutionIsBounded()

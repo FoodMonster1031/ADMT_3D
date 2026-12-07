@@ -250,8 +250,8 @@ private slots:
         CsvLoadResult r = CsvLoader::loadFile(QStringLiteral(ADMT_SOURCE_DIR "/data/mock/admt300_survey.csv"));
         if (!r.ok)
             QSKIP("mock data not generated (run scripts/generate_mock_data.py)");
-        QCOMPARE(r.dataset.size(), 6 * 31 * 30);
-        QCOMPARE(r.dataset.lineIds().size(), 6);
+        QCOMPARE(r.dataset.size(), 13 * 61 * 30);
+        QCOMPARE(r.dataset.lineIds().size(), 13);
     }
 };
 

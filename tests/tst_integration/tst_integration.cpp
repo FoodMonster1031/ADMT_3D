@@ -30,11 +30,11 @@ private slots:
         QFile f(QString(kMockDir) + "anomalies.json");
         QVERIFY(f.open(QIODevice::ReadOnly));
         m_anomalies = QJsonDocument::fromJson(f.readAll()).object().value("anomalies").toArray();
-        QVERIFY(m_anomalies.size() >= 3);
+        QVERIFY(m_anomalies.size() >= 5);
         IdwParams p;
         p.maxNeighbors = 8;
         p.power = 2.0;
-        m_grid = IdwInterpolator(m_data, p).buildGrid(31, 11, 30);
+        m_grid = IdwInterpolator(m_data, p).buildGrid(61, 25, 30);
         QVERIFY(!m_grid.isEmpty());
     }
 

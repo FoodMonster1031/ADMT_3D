@@ -12,9 +12,15 @@ WorldTransform::WorldTransform(const Bounds &b, float depthExaggeration, const T
     const double surfLo = hasTerrain() ? m_terrain.minElevation() : 0.0;
     const double surfHi = hasTerrain() ? m_terrain.maxElevation() : 0.0;
     const double top = surfHi - b.minDepth, bottom = surfLo - b.maxDepth;
-    m_center = QVector3D((b.minX + b.maxX) * 0.5, (b.minY + b.maxY) * 0.5, 0.0f);
+    // horizontally: the survey and all the ground drawn around it
+    double x0 = b.minX, x1 = b.maxX, y0 = b.minY, y1 = b.maxY;
+    if (hasTerrain()) {
+        x0 = qMin(x0, m_terrain.minX()); x1 = qMax(x1, m_terrain.maxX());
+        y0 = qMin(y0, m_terrain.minY()); y1 = qMax(y1, m_terrain.maxY());
+    }
+    m_center = QVector3D((x0 + x1) * 0.5, (y0 + y1) * 0.5, 0.0f);
     m_centerElevation = (top + bottom) * 0.5;
-    const double extent = qMax(b.sizeX(), qMax(b.sizeY(), top - bottom));
+    const double extent = qMax(x1 - x0, qMax(y1 - y0, top - bottom));
     m_scale = extent > 0 ? float(2.0 / extent) : 1.0f;
 }
 

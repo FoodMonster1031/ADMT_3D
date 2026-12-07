@@ -24,6 +24,7 @@
 #include <QWheelEvent>
 #include <QUrl>
 #include "CollapsibleSection.h"
+#include "Contours.h"
 #include "GLView.h"
 #include "MainWindow.h"
 #include "RecentFiles.h"
@@ -819,6 +820,38 @@ private slots:
         QVERIFY(qAbs(a.x() - v->toNdc(QPoint(200, 150)).x()) < 1e-6);
         QVERIFY(qAbs(b.y() - v->toNdc(QPoint(600, 450)).y()) < 1e-6);
         QVERIFY(!v->hasSelectionRect());
+    }
+
+    void demoGroundReachesBeyondTheSurvey()
+    {
+        MainWindow w;
+        QVERIFY(w.loadFiles(QStringList() << kMock << kElevation, false));
+        const Bounds b = w.dataset().bounds();
+        const TerrainSurface &t = w.terrain();
+        // the demo ground is measured well around the survey block
+        QVERIFY(t.minX() <= b.minX - 50 && t.maxX() >= b.maxX + 50);
+        QVERIFY(t.minY() <= b.minY - 50 && t.maxY() >= b.maxY + 50);
+        // contours run over the surrounding ground too
+        bool outside = false;
+        for (const ContourSegment &s : w.contours().segments)
+            outside = outside || s.x0 < b.minX - 10 || s.y0 > b.maxY + 10;
+        QVERIFY(outside);
+        // the volume stays under the survey, and an area dragged half outside is cut to it
+        QVERIFY(w.setArea(SurveyArea::fromCorners(-60, -60, 40, 40)));
+        QCOMPARE(w.area().minX, b.minX);
+        QCOMPARE(w.area().minY, b.minY);
+        QVERIFY(!w.setArea(SurveyArea::fromCorners(-70, -70, -20, -20)));  // ground only, no survey
+    }
+
+    void viewPresetFromCodeLightsItsButton()
+    {
+        // used by --view: the toolbar must show the view that is on screen
+        MainWindow w;
+        w.setViewPreset(OrbitCamera::Top);
+        QVERIFY(w.view()->camera().pitch() > 80.f);
+        QVERIFY(w.findChild<QAction *>("actViewTop")->isChecked());
+        w.setViewPreset(OrbitCamera::Side);
+        QVERIFY(w.findChild<QAction *>("actViewSide")->isChecked());
     }
 
     void orbitingLeavesTheViewPreset()

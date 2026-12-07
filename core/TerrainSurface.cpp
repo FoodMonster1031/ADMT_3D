@@ -285,7 +285,8 @@ TerrainSurface TerrainSurface::fromPoints(const QVector<ElevationPoint> &points,
 {
     if (points.isEmpty() || !survey.valid)
         return TerrainSurface();
-    double x0 = survey.minX, x1 = survey.maxX, y0 = survey.minY, y1 = survey.maxY;
+    const Bounds c = coverage(points, survey);
+    double x0 = c.minX, x1 = c.maxX, y0 = c.minY, y1 = c.maxY;
     // a single line (or station) has no width: pad it so the surface is 2D
     const double pad = qMax(5.0, 0.05 * qMax(x1 - x0, y1 - y0));
     if (x1 - x0 < 1e-9) { x0 -= pad; x1 += pad; }
@@ -295,6 +296,21 @@ TerrainSurface TerrainSurface::fromPoints(const QVector<ElevationPoint> &points,
         return qBound(2, int(std::round(size / longSide * (kNodesLongSide - 1))) + 1, kMaxNodesPerSide);
     };
     return fromPoints(points, x0, x1, y0, y1, nodes(x1 - x0), nodes(y1 - y0));
+}
+
+Bounds TerrainSurface::coverage(const QVector<ElevationPoint> &points, const Bounds &survey)
+{
+    if (!survey.valid)
+        return Bounds();
+    Bounds c = survey;
+    const double margin = qMax(survey.sizeX(), survey.sizeY());
+    for (const ElevationPoint &p : points) {
+        c.minX = qMin(c.minX, qMax(p.x, survey.minX - margin));
+        c.maxX = qMax(c.maxX, qMin(p.x, survey.maxX + margin));
+        c.minY = qMin(c.minY, qMax(p.y, survey.minY - margin));
+        c.maxY = qMax(c.maxY, qMin(p.y, survey.maxY + margin));
+    }
+    return c;
 }
 
 // ---------------------------------------------------------------- sampling

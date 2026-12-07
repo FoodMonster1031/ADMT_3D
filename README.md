@@ -98,7 +98,9 @@ x,y,elevation
 `scripts/generate_mock_data.py` writes the survey in both formats:
 - `data/mock/layers/admt300_z010m.csv` … `z300m.csv`: one file per depth, like the ADMT export. **Demo (Ctrl+M)** loads these.
 - `data/mock/admt300_survey.csv`: the same values in one combined file. A test checks that the two match exactly.
-- `data/mock/admt300_elevation.csv`: RTK-style ground heights at the 186 stations (417–445 m: a gentle slope, a hill to the north-east and a stream valley), written by `scripts/generate_mock_elevation.py`. **Demo** loads it too.
+- `data/mock/admt300_elevation.csv`: ground heights for the demo, written by `scripts/generate_mock_elevation.py` (411–445 m: a gentle slope, a hill to the north-east, a knoll to the south-west and a stream valley). It combines RTK-style heights at the 186 stations with a 12.5 m DEM grid reaching 75 m around the survey (594 points), so the map shows the land the survey sits in. **Demo** loads it too.
+
+The ground surface covers the survey plus any heights measured around it, up to one survey width on each side, and the view is framed on all of it. The 3D volume and the area you can open stay within the survey.
 
  The survey has 6 lines × 31 stations at 5 m spacing, depths 10–300 m, and 5,580 rows. Values run from about 0.0002 to 200 Ω·m, like the field data.
 

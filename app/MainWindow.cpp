@@ -1494,6 +1494,14 @@ void MainWindow::onRangeModeChanged(int mode)
     updateIso();
 }
 
+void MainWindow::setViewPreset(OrbitCamera::ViewPreset preset)
+{
+    const int i = int(preset);
+    if (i >= 0 && i < 4)
+        m_actView[i]->setChecked(true);
+    m_view->setViewPreset(preset);
+}
+
 WorldTransform MainWindow::transform() const
 {
     return WorldTransform(m_data.bounds(), float(m_exaggeration->value()), m_terrain);

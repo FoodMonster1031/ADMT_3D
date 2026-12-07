@@ -79,6 +79,25 @@ class TstSceneBuilder : public QObject
 {
     Q_OBJECT
 private slots:
+    void transformFramesTheWholeGround()
+    {
+        // ground measured 50 m around box() (0..100 x 0..50): the view is centred on and
+        // scaled to all of it, so the surface around the survey stays on screen
+        const TerrainSurface wide(2, 2, -50, -50, 200, 150, QVector<double>(4, 400.0));
+        const WorldTransform xf(box(), 1.0f, wide);
+        const QVector3D c = xf.toRender(50, 25, 0);
+        QVERIFY(qAbs(c.x()) < 1e-5f && qAbs(c.z()) < 1e-5f);
+        const QVector3D lo = xf.toRender(-50, -50, 0), hi = xf.toRender(150, 100, 0);
+        QVERIFY(qAbs(lo.x() + 1.0f) < 1e-4f);
+        QVERIFY(qAbs(hi.x() - 1.0f) < 1e-4f);
+        QVERIFY(lo.z() >= -1.0f - 1e-4f && hi.z() <= 1.0f + 1e-4f);
+        // a ground footprint inside the survey does not change the framing
+        const WorldTransform inner(box(), 1.0f, slope());
+        const QVector3D mid = inner.toRender(50, 25, 0);
+        QVERIFY(qAbs(mid.x()) < 1e-5f && qAbs(mid.z()) < 1e-5f);
+        QVERIFY(qAbs(inner.toRender(0, 25, 0).x() + inner.toRender(100, 25, 0).x()) < 1e-5f);
+    }
+
     void transformCentresAndScales()
     {
         WorldTransform xf(box(), 1.0f);

@@ -122,7 +122,7 @@ int main(int argc, char *argv[])
             qCritical("--view expects 3d, top, front or side");
             return 1;
         }
-        w.view()->setViewPreset(OrbitCamera::ViewPreset(v));
+        w.setViewPreset(OrbitCamera::ViewPreset(v));
     }
     if (parser.isSet(iso))
         w.showIsoSurface(parser.value(iso).toDouble());

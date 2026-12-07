@@ -74,6 +74,7 @@ signals:
     void hoverMoved(const QPoint &pos);  // mouse moves without buttons
     void hoverLeft();
     void cameraChanged();
+    void orbited();  // the user turned the camera by hand
     // The box dragged in select mode, as two opposite corners in normalized device coordinates.
     void areaDragged(const QPointF &ndcA, const QPointF &ndcB);
 

@@ -5,6 +5,7 @@
 #include "Contours.h"
 #include "IdwInterpolator.h"
 #include "IsoSurface.h"
+#include "OrbitCamera.h"
 #include "Picking.h"
 #include "SceneBuilder.h"
 #include "SurveyArea.h"
@@ -78,6 +79,7 @@ public:
     // Programmatic control (also used by tests). Fractions are 0..1 of the colour range.
     void setThreshold(ThresholdFilter::Mode mode, double fraction);  // open-ended filter (command line)
     void setFilterPreset(FilterPreset preset);
+    void setViewPreset(OrbitCamera::ViewPreset preset);  // camera and toolbar button
     void setFilterRange(double lo, double hi);    // data units, +-inf = open end; -> FilterCustom
     void setFilterOutside(FilterOutside mode);
     QPair<double, double> filterRange() const { return qMakePair(m_filterLo, m_filterHi); }
